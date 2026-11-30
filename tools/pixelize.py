@@ -197,6 +197,20 @@ def interior_lines(rgba, group, depth, darkest, min_jump):
     return out, line
 
 
+def front_seam(rgba, group, depth, front, colour, min_jump):
+    """Outline-coloured seam where a 'front' part group (the rider) overlaps any other group (the bike):
+    the farther pixel next to a front pixel that is nearer by more than min_jump takes `colour`, so the
+    front shape keeps every pixel and stays parted from what is behind it. front: bool per group index.
+    Returns (rgba, seam mask)."""
+    body = (rgba[..., 3] == 255) & (group >= 0)
+    is_front = body & np.asarray(front, bool)[np.maximum(group, 0)]
+    near = _nb4(is_front, False) & (depth[..., None] - _nb4(depth, 10 ** 6) > min_jump)
+    seam = body & ~is_front & near.any(-1) & ~neighbours4(rgba[..., 3] == 0)  # silhouette edge: the outline is there
+    out = rgba.copy()
+    out[seam, :3] = colour
+    return out, seam
+
+
 def close_gaps(rgba, part, depth):
     """Where exactly two transparent pixels separate two body pixels in a row or a column, the
     outline would fill both and draw a 2-px seam. The pixel next to the farther body pixel takes
@@ -216,6 +230,53 @@ def close_gaps(rgba, part, depth):
                 src, dst = src[::-1], dst[::-1]
             out[dst], part[dst], depth[dst] = rgba[src], part[src], depth[src]
     return out, part, depth
+
+
+MIN_OPEN_PX = 4  # an enclosed opening that keeps fewer transparent pixels after the outline is an accident
+
+
+def fill_small_holes(rgba, min_open=MIN_OPEN_PX):
+    """Openings that would keep fewer than min_open transparent pixels once the outline takes their border
+    (4-connected, not touching the canvas edge) are filled, with their would-be outline ring, from 4-neighbour
+    body pixels (owner's point 9: no accidental hole). Deliberate openings (the leg gap) are larger and stay."""
+    from collections import deque
+    out = rgba.copy()
+    free = out[..., 3] == 0
+    h, w = free.shape
+    open_px = free & ~neighbours4(~free)  # still transparent after the outline
+    seen = np.zeros_like(free)
+    fill = np.zeros_like(free)
+    for y0, x0 in zip(*np.nonzero(open_px)):
+        if seen[y0, x0]:
+            continue
+        q, comp, edge = deque([(y0, x0)]), [], False
+        seen[y0, x0] = True
+        while q:
+            y, x = q.popleft()
+            comp.append((y, x))
+            edge |= y in (0, h - 1) or x in (0, w - 1)
+            for v, u in ((y + 1, x), (y - 1, x), (y, x + 1), (y, x - 1)):
+                if 0 <= v < h and 0 <= u < w and open_px[v, u] and not seen[v, u]:
+                    seen[v, u] = True
+                    q.append((v, u))
+        if not edge and len(comp) < min_open:
+            for y, x in comp:
+                fill[y, x] = True
+    for _ in range(2):  # the would-be outline ring, corners included
+        fill = (fill | neighbours4(fill)) & free
+    todo = list(zip(*np.nonzero(fill)))
+    while todo:  # grow the fill inward from the surrounding body
+        rest = []
+        for y, x in todo:
+            src = next(((v, u) for v, u in ((y, x - 1), (y, x + 1), (y - 1, x), (y + 1, x)) if out[v, u, 3] == 255), None)
+            if src is None:
+                rest.append((y, x))
+            else:
+                out[y, x] = out[src]
+        if len(rest) == len(todo):
+            break
+        todo = rest
+    return out
 
 
 def neighbours4(mask):
@@ -242,7 +303,8 @@ def pixelize(img, k, method="mode", palette=None, outline=OUTLINE, max_colours=M
     """PIL RGBA image -> PIL RGBA sprite (size / k). palette: list of RGB tuples or None.
     clean: trim silhouette spurs and despeckle lone pixels.
     lines: optional interior-line inputs {"ids": PIL RGBA id pass (same size as img),
-    "group_of": int array part index -> group (-1 none), "darkest": {rgb: rgb}, "min_jump": int}.
+    "group_of": int array part index -> group (-1 none), "darkest": {rgb: rgb}, "min_jump": int,
+    optional "front": bool per group (front_seam: outline-coloured seam behind those groups)}.
     stats: optional dict; receives boolean masks "ring" (outline) and "lines" (interior lines)."""
     rgba = np.asarray(img.convert("RGBA"))
     small = binarize_alpha(downscale(rgba, k, method))
@@ -263,6 +325,10 @@ def pixelize(img, k, method="mode", palette=None, outline=OUTLINE, max_colours=M
         small, part, depth = close_gaps(small, part, depth)
         group = np.asarray(lines["group_of"])[part]
         small, line = interior_lines(small, group, depth, lines["darkest"], lines["min_jump"])
+        if lines.get("front") is not None:
+            small, seam = front_seam(small, group, depth, lines["front"], outline, lines["min_jump"])
+            line |= seam
+    small = fill_small_holes(small)
     out, ring = add_outline(small, outline)
     if stats is not None:
         stats["ring"], stats["lines"] = ring, line
@@ -372,6 +438,13 @@ def selfcheck():
     assert (lined[1:5, 3, :3] == 50).all() and (lined[1:5, 4, :3] == 200).all(), "interior line colour wrong"
     _, mask2 = interior_lines(il, grp, np.where(grp == 1, 10, 25), {}, 20)
     assert not mask2.any(), "interior line drawn without a depth jump"
+    # front_seam: the far part (group 2) gets the outline colour next to the near front part (group 1);
+    # nothing when the front part is the farther one, nor on the silhouette edge (rows 1 and 4)
+    fs, fm = front_seam(il, grp, dep, [False, True, False], (1, 2, 3), 20)
+    assert fm[2:4, 4].all() and fm.sum() == 2 and (fs[2:4, 4, :3] == (1, 2, 3)).all() and (fs[1:5, 3, :3] == 200).all(), \
+        "front seam not on the far side"
+    assert not front_seam(il, grp, np.where(grp == 1, 90, 10), [False, True, False], (1, 2, 3), 20)[1].any(), \
+        "front seam drawn behind the front part"
     # close_gaps: a 2-px gap between a near part (depth 10) and a far part (depth 90) becomes 1 px,
     # filled from the far side; equal depths are left alone; mirrored input gives mirrored output
     g = np.zeros((3, 8, 4), np.uint8)
@@ -403,6 +476,13 @@ def selfcheck():
     assert st["lines"].sum() > 5, "no interior line drawn on the synthetic overlap"
     a2 = np.asarray(pixelize(_synthetic(4, mirror=True), 4, "mode", lines=dict(li, ids=ids.transpose(Image.FLIP_LEFT_RIGHT))))
     assert (a1[:, ::-1] == a2).all(), "lines broke mirror symmetry"
+    # fill_small_holes: a 3x3 hole (1 px left open after the outline) is filled, a 5x5 hole stays
+    hb = np.zeros((11, 11, 4), np.uint8)
+    hb[1:10, 1:10] = (10, 200, 10, 255)
+    hb[4:7, 4:7, 3] = 0
+    assert (fill_small_holes(hb)[..., 3][1:10, 1:10] == 255).all(), "small hole not filled"
+    hb[3:8, 3:8, 3] = 0
+    assert (fill_small_holes(hb)[3:8, 3:8, 3] == 0).all(), "deliberate opening was filled"
     # the checker itself must catch broken sprites
     good = np.asarray(pixelize(_synthetic(4), 4, "mode")).copy()
     holed = good.copy()

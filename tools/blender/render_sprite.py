@@ -1,20 +1,21 @@
-"""Render every rider skin, lean frame and size through the game camera. Runs inside Blender.
+"""Render every rider skin, lean frame and size through the sprite camera. Runs inside Blender.
 
     blender -b --factory-startup -P tools/blender/render_sprite.py -- --job JOB.json --out DIR
 
-The job file is written by tools/render_riders.py (camera from assets/roads/road.json, canvas and
-sizes, poses, skins with their colour roles and dims). Writes:
+The job file is written by tools/render_riders.py (sprite camera from assets/source3d/poses.json, canvas
+and sizes, poses, skins with their colour roles and dims). Writes:
 
-    DIR/<skin>/<size>/k<k>/<frame>.png      colour render, canvas x k
+    DIR/<skin>/<size>/k<k>/<frame>.png      colour render, canvas x k (tread pattern A)
+    DIR/<skin>/<size>/kb<k>/<frame>.png     the same with tread pattern B (wheels turned by half a band)
     DIR/<skin>/<size>/id_k<k>/<frame>.png   R = part index, G = view depth over depth_range_m
-    DIR/shadow/<frame>.png                  ground shadow (flat colour) at the full size, canvas x k
-    DIR/pole/full_k<k>.png, canvas_k<k>.png 1 m pole on the anchor: whole 320 x 224 frame, and the canvas
+    DIR/shadow/<frame>.png                  ground shadow: vertical projection of bike + rider, flat colour, full size, canvas x k
+    DIR/pole/pole_k<k>.png, road_k<k>.png   1 m vertical pole on the anchor, 1 m line on the road pointing forward
     DIR/render_info.json                    camera, anchors, palettes, part ids, per-frame checks, timings
     job["blend_path"]                       the player's bike + rider, upright, PBR materials (optional)
 
-Camera (CONTRACT.md section 2): level pinhole at height cam_h, player_z behind the rear contact,
-focal length f_px (x size scale), horizontal sensor fit, lens shift so the horizon row and the
-anchor land where the game draws them; the canvas is a crop of the game frame around the anchor.
+Camera (CONTRACT.md section 2, poses.json sprite_camera): orthographic, behind the bike, looking forward
+and down by elevation_deg, exactly ppm (x size scale) pixels per metre everywhere; lens shift puts the
+rear contact on the canvas point contact_px.
 
 Toon look: every material is emission only; its colour comes from a constant ColorRamp driven by
 dot(normal, light), so each material renders in at most three flat tones. Decals (stripes,
@@ -122,10 +123,22 @@ class Nodes:
             on = self.math("LESS_THAN", self.math("ABSOLUTE", arm), half)
             return self.math("MULTIPLY", self.math("MULTIPLY", on, self.math("GREATER_THAN", gz, z0 - half)),
                              self.math("LESS_THAN", gy, 0.5))
+        if "ring" in m:  # lo < distance from the local box centre in the y-z plane < hi (tyre sidewall band)
+            dy, dz = self.math("SUBTRACT", self.g("y"), 0.5), self.math("SUBTRACT", self.g("z"), 0.5)
+            r = self.math("SQRT", self.math("ADD", self.math("MULTIPLY", dy, dy), self.math("MULTIPLY", dz, dz)))
+            return self.math("MULTIPLY", self.math("GREATER_THAN", r, m["ring"][0]), self.math("LESS_THAN", r, m["ring"][1]))
+        if "tread" in m:  # n regular grooves around the wheel axle (local X): angle from the Generated y, z
+            n_grooves, duty = m["tread"]
+            ph = self.nt.nodes.new("ShaderNodeValue")
+            ph.name = ph.label = "tread_phase"  # in pitches: 0 = pattern A, 0.5 = pattern B (render_sprite main)
+            ang = self.math("ARCTAN2", self.math("SUBTRACT", self.g("z"), 0.5), self.math("SUBTRACT", self.g("y"), 0.5))
+            t = self.math("ADD", self.math("MULTIPLY", ang, n_grooves / (2 * math.pi)), ph.outputs[0])
+            return self.math("LESS_THAN", self.math("FLOORED_MODULO", t, 1.0), duty)
         if "bitmap" in m:
             rows = m["bitmap"]
             w, h = len(rows[0]), len(rows)
-            img = bpy.data.images.get(f"bitmap_{name}") or bpy.data.images.new(f"bitmap_{name}", w, h, alpha=True)
+            key = f"bitmap_{name}_{w}x{h}"  # per size: skins with 1- and 2-digit numbers need different images
+            img = bpy.data.images.get(key) or bpy.data.images.new(key, w, h, alpha=True)
             px = []
             for r in reversed(rows):  # image row 0 is the bottom
                 for c in r:
@@ -257,31 +270,30 @@ def flat_material(name, hexcol):
 
 # ---------------------------------------------------------------- camera
 
+CAM_DIST_M = 10.0  # orthographic: the distance only sets the depth pass range
+
+
 def make_camera(scene, cam):
-    data = bpy.data.cameras.new("game_camera")
-    ob = bpy.data.objects.new("game_camera", data)
+    data = bpy.data.cameras.new("sprite_camera")
+    ob = bpy.data.objects.new("sprite_camera", data)
     scene.collection.objects.link(ob)
     scene.camera = ob
-    data.type = "PERSP"
+    data.type = "ORTHO"
     data.sensor_fit = "HORIZONTAL"
-    data.sensor_width = 36.0
-    data.clip_start, data.clip_end = 0.05, 300.0
-    ob.location = Vector((0.0, -cam["player_z_m"], cam["cam_h_m"]))
-    ob.rotation_euler = (math.pi / 2, 0.0, 0.0)  # level, looking along +Y
+    data.clip_start, data.clip_end = 0.05, 100.0
+    el = math.radians(cam["elevation_deg"])
+    ob.rotation_euler = (math.pi / 2 - el, 0.0, 0.0)  # looking along +Y, pitched down by the elevation
+    ob.location = -Vector((0.0, math.cos(el), -math.sin(el))) * CAM_DIST_M  # view axis through the rear contact
     return ob
 
 
 def aim_camera(scene, ob, cam, width, height, contact_xy, scale):
-    """Frame `width` x `height` px of the game view (focal length f_px * scale) so that the rear
-    contact lands on the continuous pixel position contact_xy. The horizon then sits
-    scale * f * cam_h / player_z rows above the contact, exactly as in the game frame."""
-    f = cam["f_px"] * scale
+    """Frame `width` x `height` px at cam['ppm'] * scale px per metre so that the rear contact (world origin,
+    on the view axis) lands on the continuous pixel position contact_xy."""
     scene.render.resolution_x, scene.render.resolution_y = width, height
-    ob.data.lens = f / width * ob.data.sensor_width
-    pp_x = contact_xy[0]
-    pp_y = contact_xy[1] - f * cam["cam_h_m"] / cam["player_z_m"]  # principal point row = horizon row
-    ob.data.shift_x = (width / 2 - pp_x) / width
-    ob.data.shift_y = (pp_y - height / 2) / width  # horizontal fit: shift unit is the frame width
+    ob.data.ortho_scale = width / (cam["ppm"] * scale)
+    ob.data.shift_x = (width / 2 - contact_xy[0]) / width
+    ob.data.shift_y = (contact_xy[1] - height / 2) / width  # horizontal fit: shift unit is the frame width
     bpy.context.view_layer.update()
 
 
@@ -311,39 +323,41 @@ def render_ids(scene, mat, path, k, w, h):
         vs.view_transform = old
 
 
+def set_tread_phase(v):
+    for mat in bpy.data.materials:
+        if mat.node_tree is not None and "tread_phase" in mat.node_tree.nodes:
+            mat.node_tree.nodes["tread_phase"].outputs[0].default_value = v
+
+
 # ---------------------------------------------------------------- shadow, pole
 
-def ground_shape(name, x0, x1, y0, y1, p, mat):
-    """Superellipse disc on the road (z = 2 mm) spanning [x0, x1] x [y0, y1]."""
-    import bmesh
+def flat_shadow(name, mat):
+    """Vertical projection of every rig part onto the road (z = 2 mm): one flat mesh."""
     old = bpy.data.objects.get(name)
     if old is not None:
         me = old.data
         bpy.data.objects.remove(old)
         bpy.data.meshes.remove(me)
-    cx, cy, rx, ry = (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2
-    n = 64
-    verts = [(cx, cy, 0.002)]
-    for i in range(n):
-        a = 2 * math.pi * i / n
-        c, s = math.cos(a), math.sin(a)
-        verts.append((cx + rx * math.copysign(abs(c) ** (2 / p), c), cy + ry * math.copysign(abs(s) ** (2 / p), s), 0.002))
+    verts, faces = [], []
+    for ob in bpy.data.objects:
+        if ob.type == "MESH" and "part" in ob:
+            mw, n = ob.matrix_world, len(verts)
+            verts += [((mw @ v.co).x, (mw @ v.co).y, 0.002) for v in ob.data.vertices]
+            faces += [[n + i for i in p.vertices] for p in ob.data.polygons]
     me = bpy.data.meshes.new(name)
-    me.from_pydata(verts, [], [(0, 1 + i, 1 + (i + 1) % n) for i in range(n)])
+    me.from_pydata(verts, [], faces)
     me.materials.append(mat)
     ob = bpy.data.objects.new(name, me)
     bpy.context.scene.collection.objects.link(ob)
     return ob
 
 
-def footprint_x(y_lo, y_hi):
-    """Min / max world x of all rig vertices with y_lo <= y <= y_hi (top-down footprint of bike + rider)."""
-    xs = []
-    for ob in bpy.data.objects:
-        if ob.type == "MESH" and "part" in ob:
-            mw = ob.matrix_world
-            xs += [p.x for p in (mw @ v.co for v in ob.data.vertices) if y_lo <= p.y <= y_hi]
-    return min(xs), max(xs)
+def view_matrix(view_deg, contact):
+    """Side view (CONTRACT 3.1 '#y'): turn the rig about the vertical axis through the contact point so the
+    bike's LEFT side shows for positive angles (as for a rider right of the camera axis), i.e. nose to the left."""
+    from mathutils import Matrix
+    c = Vector((contact.x, contact.y, 0.0))
+    return Matrix.Translation(c) @ Matrix.Rotation(math.radians(view_deg), 4, "Z") @ Matrix.Translation(-c)
 
 
 # ---------------------------------------------------------------- per-frame checks
@@ -381,31 +395,27 @@ def main():
     k = job["k"]
     scene = setup_scene()
     cam_ob = make_camera(scene, cam)
-    depth_range = (cam["player_z_m"] - 1.0, cam["player_z_m"] + 4.0)
+    depth_range = (CAM_DIST_M - 1.0, CAM_DIST_M + 4.0)
     id_mat = id_material(depth_range)
     info = {"camera": cam, "k": k, "outline": job["outline"], "depth_range_m": depth_range, "sizes": job["sizes"], "skins": {}, "timing": {}}
     t_all = time.perf_counter()
 
-    # 1. pole test: 1 m pole (a flat 4 cm wide quad facing the camera) standing on the anchor
-    pole_mat = flat_material("pole", "#ffffff")
-    pole = None
+    # 1. camera proof (CONTRACT 2): a 1 m vertical pole and a 1 m line on the road pointing forward, both on the anchor
     if job.get("pole_test"):
-        me = bpy.data.meshes.new("pole")
-        me.from_pydata([(-0.02, 0, 0), (0.02, 0, 0), (0.02, 0, 1.0), (-0.02, 0, 1.0)], [], [(0, 1, 2, 3)])
-        me.materials.append(pole_mat)
-        pole = bpy.data.objects.new("pole", me)
-        scene.collection.objects.link(pole)
         os.makedirs(os.path.join(args.out, "pole"), exist_ok=True)
-        W, H = cam["screen_w"], cam["screen_h"]
-        aim_camera(scene, cam_ob, cam, W, H, (W / 2, cam["horizon_y"] + cam["f_px"] * cam["cam_h_m"] / cam["player_z_m"]), 1.0)
-        info["pole"] = {"full": {"w": W, "h": H, "shift_y": cam_ob.data.shift_y, "lens_mm": cam_ob.data.lens,
-                                 "top_px": to_pixel(scene, cam_ob, Vector((0, 0, 1)))[1],
-                                 "foot_px": to_pixel(scene, cam_ob, Vector((0, 0, 0)))[1]}}
-        render(scene, os.path.join(args.out, "pole", f"full_k{k}.png"), k, W, H)
         sz = job["sizes"][0]
         aim_camera(scene, cam_ob, cam, sz["width_px"], sz["height_px"], sz["contact_px"], sz["scale"])
-        render(scene, os.path.join(args.out, "pole", f"canvas_k{k}.png"), k, sz["width_px"], sz["height_px"])
-        bpy.data.objects.remove(pole)
+        info["pole"] = {}
+        for name, quad, tip in (("pole", [(-0.02, 0, 0), (0.02, 0, 0), (0.02, 0, 1.0), (-0.02, 0, 1.0)], (0, 0, 1)),
+                                ("road", [(-0.02, 0, 0), (0.02, 0, 0), (0.02, 1.0, 0), (-0.02, 1.0, 0)], (0, 1, 0))):
+            me = bpy.data.meshes.new(name)
+            me.from_pydata(quad, [], [(0, 1, 2, 3)])
+            me.materials.append(flat_material("pole", "#ffffff"))
+            ob = bpy.data.objects.new(name, me)
+            scene.collection.objects.link(ob)
+            info["pole"][name] = {"tip_px": to_pixel(scene, cam_ob, Vector(tip)), "foot_px": to_pixel(scene, cam_ob, Vector((0, 0, 0)))}
+            render(scene, os.path.join(args.out, "pole", f"{name}_k{k}.png"), k, sz["width_px"], sz["height_px"])
+            bpy.data.objects.remove(ob)
 
     # 2. every skin x frame x size
     base_dims = job["dims"]
@@ -427,19 +437,27 @@ def main():
         sk = {"palette": palette, "darkest": darkest, "part_ids": part_ids,
               "part_type": {n: bpy.data.objects[n]["part"] for n in part_names},
               "part_groups": {n: moto_rig.part_group(n) for n in part_names}, "frames": []}
-        for fname, pose in job["poses"]:
+        for (base_name, pose), view in ((fp, v) for fp in job["poses"] for v in [0] + job.get("views", [])):
+            fname = base_name + (f"#y{view}" if view else "")
             joints = moto_rig.set_pose(root, dims, pose)
+            lean = root.matrix_world.copy()
             for ob in scene.objects:
                 if ob.name in part_ids:
                     ob.pass_index = part_ids[ob.name]
             crown = Vector((0, 0, dims["rear_tyre_crown_radius"]))
-            contact = root.matrix_world @ crown - crown  # true contact: straight below the posed crown centre
-            fr = {"name": fname, "pose": pose, **frame_checks(root, joints), "anchor_measured_px": {}, "render_s": {}}
+            contact = lean @ crown - crown  # true contact: straight below the posed crown centre
+            checks = frame_checks(root, joints)  # yaw is rigid: checks are the same in every view
+            root.matrix_world = view_matrix(view, contact) @ lean
+            bpy.context.view_layer.update()
+            fr = {"name": fname, "view_deg": view, "pose": pose, **checks, "anchor_measured_px": {}, "render_s": {}}
             for sz in job["sizes"]:
                 aim_camera(scene, cam_ob, cam, sz["width_px"], sz["height_px"], sz["contact_px"], sz["scale"])
                 fr["anchor_measured_px"][sz["name"]] = to_pixel(scene, cam_ob, contact)
                 d = os.path.join(args.out, skin["id"], sz["name"])
                 fr["render_s"][sz["name"]] = render(scene, os.path.join(d, f"k{k}", fname + ".png"), k, sz["width_px"], sz["height_px"])
+                set_tread_phase(0.5)
+                render(scene, os.path.join(d, f"kb{k}", fname + ".png"), k, sz["width_px"], sz["height_px"])
+                set_tread_phase(0.0)
                 render_ids(scene, id_mat, os.path.join(d, f"id_k{k}", fname + ".png"), k, sz["width_px"], sz["height_px"])
             sk["frames"].append(fr)
         info["skins"][skin["id"]] = sk
@@ -457,19 +475,21 @@ def main():
         aim_camera(scene, cam_ob, cam, sz["width_px"], sz["height_px"], sz["contact_px"], sz["scale"])
         smat = flat_material("shadow", sh["colour"])
         info["shadow"] = {}
-        for fname, pose in job["poses"]:
+        for (base_name, pose), view in ((fp, v) for fp in job["poses"] for v in [0] + job.get("views", [])):
+            fname = base_name + (f"#y{view}" if view else "")
             moto_rig.set_pose(root, dims, pose)
-            x0, x1 = footprint_x(*sh["footprint_y_m"])
-            c, half = (x0 + x1) / 2 + sh["shift_m"] * math.copysign(1, pose["roll_deg"]) * (pose["roll_deg"] != 0), (x1 - x0) / 2 * sh["width_scale"]
-            ob = ground_shape("shadow", c - half, c + half, *sh["y_m"], sh["superellipse_p"], smat)
+            root.matrix_world = view_matrix(view, Vector((0, 0, 0))) @ root.matrix_world
+            bpy.context.view_layer.update()
+            ob = flat_shadow("shadow", smat)
             rig = [o for o in scene.objects if o.type == "MESH" and o is not ob]
             for o in rig:
                 o.hide_render = True
             render(scene, os.path.join(args.out, "shadow", fname + ".png"), k, sz["width_px"], sz["height_px"])
             for o in rig:
                 o.hide_render = False
+            xs = [v.co.x for v in ob.data.vertices]
+            info["shadow"][fname] = {"x_m": [min(xs), max(xs)]}
             bpy.data.objects.remove(ob)
-            info["shadow"][fname] = {"footprint_x_m": [x0, x1], "x_m": [c - half, c + half]}
 
     # 4. the player's model for the 3-D game: upright, PBR materials, camera kept
     if job.get("blend_path"):
@@ -484,8 +504,9 @@ def main():
         for m in list(bpy.data.materials):
             if m.users == 0:
                 bpy.data.materials.remove(m)
-        aim_camera(scene, cam_ob, cam, cam["screen_w"], cam["screen_h"],
-                   (cam["screen_w"] / 2, cam["horizon_y"] + cam["f_px"] * cam["cam_h_m"] / cam["player_z_m"]), 1.0)
+        sz = job["sizes"][0]
+        aim_camera(scene, cam_ob, cam, sz["width_px"], sz["height_px"], sz["contact_px"], sz["scale"])
+        bpy.context.preferences.filepaths.save_version = 0  # no .blend1 backup next to the asset
         bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(job["blend_path"]), compress=True)
 
     info["timing"]["total_s"] = time.perf_counter() - t_all

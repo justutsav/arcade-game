@@ -3,14 +3,14 @@
 
     python3 tools/render_riders.py [--work DIR] [--skins player,r1] [--only-full] [--skip-render] [--no-publish]
 
-1. Builds the job: camera from assets/roads/road.json, canvas / sizes / poses / skins from
+1. Builds the job: sprite camera from assets/source3d/poses.json, canvas / sizes / poses / skins from
    assets/source3d/sprite_config.json, dims from dims.json, colours from design/palette.json
    (art-direction tone rule), frame names from poses.json. Checks each skin's colour budget.
 2. One headless Blender call renders every skin x frame x size (colour + part-id pass), the
-   ground shadows, the pole test, and saves assets/source3d/comet_rs7.blend.
+   tread pattern B, the ground shadows, the camera proof, and saves assets/source3d/comet_rs7.blend.
 3. Pixelises (8x mode downscale, skin palette, interior lines, 1-px outline), makes the small-size
-   LOD tones, the brake (_b) frames and the shadow sprites.
-4. Checks: pole test, every frame (binary alpha, <= 15 colours, closed 1-px outline, anchor pixel),
+   LOD tones, the brake (_b) frames, the shadow sprites and the tread overlays (fx/tread_*).
+4. Checks: camera proof, every frame (+ its tread overlay) (binary alpha, <= 15 colours, closed 1-px outline, anchor pixel),
    rider/bike collisions, nothing under the road, hands and feet on grips and pegs, and the
    proportion gate (tools/measure_riders.py) on the player.
 5. Publishes (unless --no-publish): assets/sprites/player/, assets/sprites/rivals/<id>/,
@@ -41,16 +41,20 @@ import pixelize as px  # noqa: E402
 import measure_riders  # noqa: E402
 from palette_tones import art_ramp, hex_to_rgb, mix, rgb_to_hex  # noqa: E402
 
+RIDER_PARTS = {"pelvis", "torso", "hump", "neck", "helmet", "shoulder", "upper_arm", "elbow", "forearm", "glove",
+               "thigh", "knee", "shin", "boot"}  # copy of moto_rig.RIDER_PARTS (moto_rig imports bpy)
+
 BLENDER = shutil.which("blender") or "/snap/bin/blender"
 RENDER_SCRIPT = os.path.join(HERE, "blender", "render_sprite.py")
 P = {k: os.path.join(ROOT, v) for k, v in {
-    "road": "assets/roads/road.json", "poses": "assets/source3d/poses.json", "config": "assets/source3d/sprite_config.json",
+    "poses": "assets/source3d/poses.json", "config": "assets/source3d/sprite_config.json",
     "dims": "assets/source3d/dims.json", "palette": "design/palette.json", "blend": "assets/source3d/comet_rs7.blend",
     "sprites": "assets/sprites", "atlas_png": "assets/sheets/riders.png", "atlas_json": "assets/sheets/riders.json"}.items()}
 WORK_DEFAULT = os.path.join(tempfile.gettempdir(), "tarmac-comet-riders")
 ATTACH_TOL_M = 1e-3       # hand-to-grip / ankle-to-peg IK error above this is a problem
 BELOW_ROAD_M = 1e-3       # a part this far under the road is a problem
 POLE_TOL_PX = 0.5
+SIDE_LIFT_ROWS = 3        # side views: tyre bottom at the anchor columns may sit this many rows above ay
 SHEET_ROAD = "#a2a098"    # coral-causeway road_light, background of the contact sheets
 SHEET_BG = (30, 28, 40)
 
@@ -87,7 +91,10 @@ def skin_roles(cfg, pal, sid):
         "helmet_ring": ramp(e["suit_primary"]), "visor": dark, "gloves": ramp(e.get("gloves", e["helmet_secondary"])),
         "boots": dark, "boot_slider": ramp(e["suit_secondary"]),
         "body_main": ramp(e["bike_primary"]), "body_panel": ramp(e["bike_secondary"]), "body_accent": ramp(e["bike_accent"]),
-        "seat": dark, "tyre": dark, "exhaust_cap": dark,
+        "seat": dark, "exhaust_cap": dark,
+        "tyre": [d0, d1, art_ramp(pal["global"]["white"])[0]],  # lifted band + a grey sheen on the lit side: reads as a cylinder
+        "tyre_side": [d0, d1, d1],  # sidewall: no sheen (a lit sidewall would read as a white-wall tyre in side views)
+        "tread": [d1, d0, d1],  # tread grooves (turning tyre, CONTRACT 3.1): the other dark tone on every band, so they read across the whole crown
         "metal": [art_ramp(pal["global"]["white"])[0]],  # white-ramp shadow grey (art direction 3: swingarm)
         "exhaust": [P0["exhaust"]], "tail_light": [P0["tail_light"]],
     }
@@ -142,24 +149,25 @@ def frame_poses(cfg, frames):
     return out
 
 
-def build_job(cfg, road, poses, pal, skins, only_full, blend):
-    cam = dict(road["camera"], screen_w=road["screen"]["w"], screen_h=road["screen"]["h"])
-    contact_row = cam["horizon_y"] + cam["f_px"] * cam["cam_h_m"] / cam["player_z_m"]
+def build_job(cfg, poses, pal, skins, only_full, blend, views=True):
+    cam = poses["sprite_camera"]
+    if cam["projection"] != "orthographic":
+        sys.exit("poses.json sprite_camera: only an orthographic camera is supported")
     can = cfg["canvas"]
     sizes = [{"name": "full", "scale": 1.0, **can}] + ([] if only_full else cfg["sizes"])
     for s in sizes:
         ax, ay = s["anchor_px"]
         s["contact_px"] = [ax, ay + 1 - s["lift_px"]]
-        s["ppm"] = cam["f_px"] * s["scale"] / cam["player_z_m"]
+        s["ppm"] = cam["ppm"] * s["scale"]
     dims_raw = load_json(P["dims"])
     job_skins = []
     for sid in skins:
         roles, e = skin_roles(cfg, pal, sid)
         job_skins.append({"id": sid, "number": e["number"], "roles": roles, "dims": cfg["skins"][sid]["dims"],
                           "roles_3d": {"plate_number": [pal["global"]["outline"]]}})
-    return {"camera": cam, "contact_row": contact_row, "k": cfg["supersample"], "sizes": sizes,
+    return {"camera": cam, "k": cfg["supersample"], "sizes": sizes,
             "outline": pal["global"]["outline"], "light": cfg["light"], "poses": frame_poses(cfg, poses["frames"]),
-            "dims": dims_raw, "skins": job_skins, "pole_test": True,
+            "dims": dims_raw, "skins": job_skins, "pole_test": True, "views": cfg["views"] if views else [],
             "shadow": dict(cfg["shadow"], colour=pal["global"]["shadow"]),
             "roughness": cfg["roughness"], "blend_path": blend}
 
@@ -191,7 +199,9 @@ def line_inputs(sk, lines_cfg, depth_range):
         group_of[i] = groups.index(sk["part_groups"][name])
     darkest = {px.parse_hex_list(a)[0]: px.parse_hex_list(b)[0] for a, b in sk["darkest"].items()}
     near, far = depth_range
-    return {"group_of": group_of, "darkest": darkest, "min_jump": lines_cfg["min_depth_jump_m"] / (far - near) * 255}
+    rider = {g for n, g in sk["part_groups"].items() if sk["part_type"][n] in RIDER_PARTS}
+    return {"group_of": group_of, "darkest": darkest, "min_jump": lines_cfg["min_depth_jump_m"] / (far - near) * 255,
+            "front": [g in rider for g in groups]}  # owner's point 7: an outline where the rider overlaps the bike
 
 
 def recolour(a, mapping):
@@ -217,11 +227,12 @@ def make_brake(a, tl_hex, bright_hex, hot_hex, hot_px):
 
 
 def pixelize_all(work, info, job, cfg):
-    """frames/<skin>/<size>/<frame>.png (+ _b at full size); fx/shadow_<frame>.png. Returns {skin: {size: {frame: rgba}}}."""
+    """frames/<skin>/<size>/<frame>.png (+ _b at full size); fx/shadow_<frame>.png; fx/tread_<frame><size>.png.
+    Returns ({skin: {size: {frame: rgba}}}, {frame: shadow rgba}, {frame + size suffix: tread overlay rgba}, tread report)."""
     k = info["k"]
     outline = px.parse_hex_list(info["outline"])[0]
     raw = os.path.join(work, "raw")
-    out = {}
+    out, tread_b = {}, {}
     for skin in job["skins"]:
         sid = skin["id"]
         sk = info["skins"][sid]
@@ -238,35 +249,66 @@ def pixelize_all(work, info, job, cfg):
                 src = Image.open(os.path.join(raw, sid, sz["name"], f"k{k}", n + ".png"))
                 ids = Image.open(os.path.join(raw, sid, sz["name"], f"id_k{k}", n + ".png"))
                 a = np.asarray(px.pixelize(src, k, "mode", palette, outline, lines=dict(lines, ids=ids)))
+                src_b = Image.open(os.path.join(raw, sid, sz["name"], f"kb{k}", n + ".png"))
+                b = np.asarray(px.pixelize(src_b, k, "mode", palette, outline, lines=dict(lines, ids=ids)))
                 if lod:
-                    a = recolour(a, lod)
+                    a, b = recolour(a, lod), recolour(b, lod)
                 Image.fromarray(a).save(os.path.join(d, n + ".png"))
                 out[sid][sz["name"]][n] = a
-                if sz["name"] == "full":
+                tread_b.setdefault(sz["name"], {}).setdefault(n, {})[sid] = (a, b)
+                if sz["name"] == "full" and "#" not in n:  # no _b for side views (CONTRACT 3.1)
                     hot = max(sk["palette"], key=lambda h: sum(hex_to_rgb(h)))
                     b = make_brake(a, skin["roles"]["tail_light"][0], brake_tone(cfg, skin["roles"]), hot, cfg["brake"]["hot_px"])
                     Image.fromarray(b).save(os.path.join(d, n + "_b.png"))
                     out[sid][sz["name"]][n + "_b"] = b
+    treads, tread_report = tread_overlays(tread_b, work)
     shadows = {}
     sdir = os.path.join(raw, "shadow")
     if os.path.isdir(sdir):
         col = hex_to_rgb(job["shadow"]["colour"])
-        for n, _ in job["poses"]:
+        for n in sorted(f[:-4] for f in os.listdir(sdir)):
             s = np.asarray(Image.open(os.path.join(sdir, n + ".png")).convert("RGBA"))
             m = px.binarize_alpha(px.downscale(s, k, "mode"))[..., 3] == 255
             a = np.zeros(m.shape + (4,), np.uint8)
             a[m] = (*col, 255)
             shadows[n] = a
-    return out, shadows
+            os.makedirs(os.path.join(work, "frames", "fx"), exist_ok=True)
+            Image.fromarray(a).save(os.path.join(work, "frames", "fx", f"shadow_{n}.png"))
+    return out, shadows, treads, tread_report
+
+
+def tread_overlays(tread_b, work):
+    """One overlay per frame and size, shared by all skins (CONTRACT 3.1 'Turning tyre'): the player's pattern-B
+    pixels that differ from pattern A, kept only where every other skin's pattern B is the same pixel (a rival
+    part covering the tyre there would otherwise be painted over). Returns ({key: rgba}, report)."""
+    treads, report = {}, {}
+    for sname, by_frame in tread_b.items():
+        suffix = "" if sname == "full" else sname
+        for n, by_skin in by_frame.items():
+            ref = by_skin.get("player") or next(iter(by_skin.values()))
+            a0, b0 = ref
+            m = (a0 != b0).any(-1)
+            for a, b in by_skin.values():
+                m &= (b == b0).all(-1)
+            lost = {sid: int(((a != b).any(-1) & ~m).sum()) for sid, (a, b) in by_skin.items()}
+            report[n + suffix] = {"px": int(m.sum()), "lost_px": {s: v for s, v in lost.items() if v}}
+            if not m.any():
+                continue  # nothing turns at this size (all tyre tones merged): no overlay, the engine skips it
+            o = np.zeros_like(b0)
+            o[m] = b0[m]
+            treads[n + suffix] = o
+            os.makedirs(os.path.join(work, "frames", "fx"), exist_ok=True)
+            Image.fromarray(o).save(os.path.join(work, "frames", "fx", f"tread_{n}{suffix}.png"))
+    return treads, report
 
 
 # ---------------------------------------------------------------- checks
 
 def pole_check(work, info):
-    """Measure the 1-m pole in the 320 x 224 frame and on the canvas (k x supersampled renders)."""
+    """Measure the 1 m vertical pole and the 1 m road line on the canvas (k x supersampled renders)."""
     k = info["k"]
     res = {}
-    for name in ("full", "canvas"):
+    for name in ("pole", "road"):
         a = np.asarray(Image.open(os.path.join(work, "raw", "pole", f"{name}_k{k}.png")).convert("RGBA"))
         rows = np.nonzero((a[..., 3] >= 128).any(1))[0]
         cols = np.nonzero((a[..., 3] >= 128).any(0))[0]
@@ -275,31 +317,37 @@ def pole_check(work, info):
     return res
 
 
-def frame_problems(a, anchor, outline):
+def frame_problems(a, anchor, outline, side_view=False):
+    """Sprite checks + the anchor rule. Side views keep the rear view's anchor (the contact renders on the same
+    canvas point, checked from the render); seen at an angle the tyre's rear arc hangs less far under the contact,
+    so their lowest row at the anchor columns may sit up to SIDE_LIFT_ROWS above ay."""
     probs = px.check_sprite(Image.fromarray(a), outline)
     ax, ay = anchor
     opaque = a[..., 3] == 255
     rows = np.nonzero(opaque[:, ax - 1:ax + 1].any(1))[0]
-    if not len(rows) or rows.max() != ay:
-        probs.append(f"lowest opaque row at the anchor columns is {rows.max() if len(rows) else None}, not ay {ay}")
-    if not opaque[ay, ax - 1:ax + 1].any():
+    low = rows.max() if len(rows) else None
+    if low is None or not (ay - (SIDE_LIFT_ROWS if side_view else 0) <= low <= ay):
+        probs.append(f"lowest opaque row at the anchor columns is {low}, not ay {ay}")
+    if not side_view and not opaque[ay, ax - 1:ax + 1].any():
         probs.append("anchor pixel not opaque")
     return probs
 
 
-def run_checks(work, info, job, frames, cfg, poses):
+def run_checks(work, info, job, frames, cfg, poses, treads):
     problems, report = [], {}
     outline = px.parse_hex_list(info["outline"])[0]
-    # pole
+    # camera proof (CONTRACT 2): pole PPM cos(el) tall, road line PPM sin(el) tall, both standing on the contact
     pole = pole_check(work, info)
     cam = info["camera"]
-    ppm = cam["f_px"] / cam["player_z_m"]
+    el = math.radians(cam["elevation_deg"])
     full = info["sizes"][0]
     report["pole"] = pole
-    if abs(pole["full"]["height_px"] - ppm) > POLE_TOL_PX or abs(pole["full"]["foot_px"] - job["contact_row"]) > POLE_TOL_PX:
-        problems.append(f"pole test: {pole['full']} (want height {ppm:.2f}, foot {job['contact_row']:.2f})")
-    if abs(pole["canvas"]["foot_px"] - full["contact_px"][1]) > POLE_TOL_PX or abs(pole["canvas"]["x_centre_px"] - full["contact_px"][0]) > POLE_TOL_PX:
-        problems.append(f"pole on the canvas: {pole['canvas']} (want foot {full['contact_px']})")
+    for name, want in (("pole", cam["ppm"] * math.cos(el)), ("road", cam["ppm"] * math.sin(el))):
+        m = pole[name]
+        m["want_height_px"] = round(want, 3)
+        if (abs(m["height_px"] - want) > POLE_TOL_PX or abs(m["foot_px"] - full["contact_px"][1]) > POLE_TOL_PX
+                or abs(m["x_centre_px"] - full["contact_px"][0]) > POLE_TOL_PX):
+            problems.append(f"camera proof {name}: {m} (want height {want:.2f}, foot {full['contact_px']})")
     # frames
     report["colours"], report["rig"] = {}, {}
     for sid, by_size in frames.items():
@@ -307,8 +355,14 @@ def run_checks(work, info, job, frames, cfg, poses):
         anchors = {}
         for sz in info["sizes"]:
             for n, a in by_size[sz["name"]].items():
-                for p in frame_problems(a, sz["anchor_px"], outline):
+                for p in frame_problems(a, sz["anchor_px"], outline, "#" in n):
                     problems.append(f"{sid}/{n}@{sz['name']}: {p}")
+                t = treads.get(n.removesuffix("_b") + ("" if sz["name"] == "full" else sz["name"]))
+                if t is not None:  # pattern B = the frame with its tread overlay: the same sprite rules hold
+                    b = a.copy()
+                    b[t[..., 3] == 255] = t[t[..., 3] == 255]
+                    for p in px.check_sprite(Image.fromarray(b), outline):
+                        problems.append(f"{sid}/{n}@{sz['name']} + tread: {p}")
                 report["colours"][f"{sid}/{n}@{sz['name']}"] = int(len(np.unique(a[a[..., 3] == 255][:, :3], axis=0)))
             for fr in sk["frames"]:
                 m = fr["anchor_measured_px"][sz["name"]]
@@ -379,7 +433,15 @@ def rows_sheet(title, rows, scale):
     return sheet
 
 
-def rider_sheets(folder, sid, by_size, shadows, names):
+def with_tread(a, t):
+    if t is None:
+        return a
+    b = a.copy()
+    b[t[..., 3] == 255] = t[t[..., 3] == 255]
+    return b
+
+
+def rider_sheets(folder, sid, by_size, shadows, names, treads):
     full = by_size["full"]
     box = bbox_union([full[n] for n in names] + [shadows[n] for n in names if n in shadows])
     lean = [(n[5:], on_road(full[n], shadows.get(n)).crop(box)) for n in names]
@@ -391,7 +453,8 @@ def rider_sheets(folder, sid, by_size, shadows, names):
             rows.append((f"small size {s} (own render)", [(n[5:] + s, on_road(by_size[s][n]).crop(b)) for n in names]))
     rows_sheet(f"{sid}: rider frames at 4x (nearest)", rows, 4).save(os.path.join(folder, "_contact.png"))
     seq = names + names[-2:0:-1]  # L3 .. R3 .. L2, then loops
-    big = [on_road(full[n], shadows.get(n)).crop(box) for n in seq]
+    big = [on_road(with_tread(full[n], treads.get(n) if i % 2 else None), shadows.get(n)).crop(box)
+           for i, n in enumerate(seq)]  # the tread alternates every frame: the wheel turns while the bike leans
     big = [im.convert("RGB").resize((im.width * 4, im.height * 4), Image.NEAREST) for im in big]
     pal_img = big[0].quantize(colors=64, method=Image.MEDIANCUT, dither=0)
     frames = [im.quantize(palette=pal_img, dither=0) for im in big]
@@ -425,7 +488,7 @@ def pack_atlas(entries):
     return sheet, frames
 
 
-def publish(frames, shadows, info, names):
+def publish(frames, shadows, info, names, treads):
     """Write the sprites, sheets and atlas into the project."""
     sizes = {s["name"]: s for s in info["sizes"]}
     entries = []
@@ -441,10 +504,14 @@ def publish(frames, shadows, info, names):
             for n, a in fr.items():
                 Image.fromarray(a).save(os.path.join(folder, n + suffix + ".png"))
                 entries.append((f"{sid}/{n}{suffix}", a, sizes[sname]["anchor_px"], sizes[sname]["ppm"]))
-        rider_sheets(folder, sid, by_size, shadows, names)
+        rider_sheets(folder, sid, by_size, shadows, names, treads)
     for n, a in shadows.items():
         Image.fromarray(a).save(os.path.join(fx, f"shadow_{n}.png"))
         entries.append((f"fx/shadow_{n}", a, sizes["full"]["anchor_px"], sizes["full"]["ppm"]))
+    for n, a in treads.items():
+        sname = next((s for s in sizes if s != "full" and n.endswith(s)), "full")
+        Image.fromarray(a).save(os.path.join(fx, f"tread_{n}.png"))
+        entries.append((f"fx/tread_{n}", a, sizes[sname]["anchor_px"], sizes[sname]["ppm"]))
     sheet, atlas = pack_atlas(entries)
     Image.fromarray(sheet).save(P["atlas_png"])
     with open(P["atlas_json"], "w") as f:
@@ -461,16 +528,17 @@ def main():
     ap.add_argument("--only-full", action="store_true", help="skip the @2/@4 renders (iteration; never publishes)")
     ap.add_argument("--skip-render", action="store_true", help="reuse WORK/raw from an earlier run")
     ap.add_argument("--no-publish", action="store_true", help="do not write into assets/")
+    ap.add_argument("--no-views", action="store_true", help="skip the side views (iteration; never publishes)")
     args = ap.parse_args()
     t0 = time.perf_counter()
-    cfg, road, poses, pal = load_valued(P["config"]), load_json(P["road"]), load_json(P["poses"]), load_json(P["palette"])
+    cfg, poses, pal = load_valued(P["config"]), load_json(P["poses"]), load_json(P["palette"])
     all_skins = ["player"] + [r["id"] for r in pal["rivals"]]
     skins = [s for s in args.skins.split(",") if s] or all_skins
     unknown = set(skins) - set(all_skins) or set(skins) - set(cfg["skins"])
     if unknown:
         sys.exit(f"unknown skins {sorted(unknown)}")
-    partial = skins != all_skins or args.only_full
-    job = build_job(cfg, road, poses, pal, skins, args.only_full, None if partial else P["blend"])
+    partial = skins != all_skins or args.only_full or args.no_views
+    job = build_job(cfg, poses, pal, skins, args.only_full, None if partial else P["blend"], not args.no_views)
     budget = {}
     for s in job["skins"]:  # colour budget before Blender: body tones + outline <= 15
         n = len(set(skin_palette(s["roles"])) | {pal["global"]["outline"]})
@@ -482,12 +550,13 @@ def main():
     info = load_json(os.path.join(raw, "render_info.json"))
     if [s["id"] for s in job["skins"]] != list(info["skins"]) or [s["name"] for s in job["sizes"]] != [s["name"] for s in info["sizes"]]:
         sys.exit("WORK/raw was rendered for other skins or sizes: render again (drop --skip-render)")
-    frames, shadows = pixelize_all(args.work, info, job, cfg)
-    problems, report = run_checks(args.work, info, job, frames, cfg, poses)
+    frames, shadows, treads, tread_report = pixelize_all(args.work, info, job, cfg)
+    problems, report = run_checks(args.work, info, job, frames, cfg, poses, treads)
+    report["tread"] = tread_report
     names = [n for n, _ in job["poses"]]
     published = None
     if not args.no_publish and not partial:
-        published = publish(frames, shadows, info, names)
+        published = publish(frames, shadows, info, names, treads)
     report.update({"budget": budget, "blender_s": blender_s, "total_s": time.perf_counter() - t0, "problems": problems,
                    "published": published, "shadow_info": info.get("shadow")})
     with open(os.path.join(args.work, "checks.json"), "w") as f:
@@ -496,7 +565,10 @@ def main():
         import character_sheet
         character_sheet.build(args.work, report)
     print(measure_riders.format_table(report["gate"]["rows"]))
-    print("pole:", json.dumps(report["pole"]))
+    print("camera proof:", json.dumps(report["pole"]))
+    tr = [v["px"] for v in tread_report.values()]
+    print(f"tread overlays: {len(treads)} of {len(tread_report)} frames, {min(tr)}..{max(tr)} px changed;",
+          "skipped (empty):", sorted(k for k, v in tread_report.items() if not v["px"]) or "none")
     print("colours per skin palette:", budget, "max per frame:", max(report["colours"].values()))
     print(f"blender {blender_s and round(blender_s, 1)} s, total {report['total_s']:.1f} s, published: {published}")
     print("PROBLEMS:", *problems, sep="\n  ")

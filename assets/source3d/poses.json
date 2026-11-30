@@ -1,25 +1,158 @@
 {
   "steps_per_side": 3,
-  "frames": ["lean_L3", "lean_L2", "lean_L1", "lean_C0", "lean_R1", "lean_R2", "lean_R3"],
+  "frames": [
+    "lean_L3",
+    "lean_L2",
+    "lean_L1",
+    "lean_C0",
+    "lean_R1",
+    "lean_R2",
+    "lean_R3"
+  ],
   "anchor": "rear-tyre ground contact point; same canvas pixel in every frame",
-  "contact_shift_m": [0, 0.201, 0.371, 0.488],
+  "sprite_camera": {
+    "projection": "orthographic",
+    "elevation_deg": 10,
+    "ppm": 47.166,
+    "note": "Rider sprites are drawn as a flat view from behind, 10 degrees above the horizontal, at exactly ppm pixels per metre everywhere (no shrink with depth). Derivation: reference/06-targets.md section 3a. The road keeps its perspective camera (road.json)."
+  },
+  "contact_shift_m": [
+    0,
+    0.201,
+    0.371,
+    0.488
+  ],
   "targets": {
     "units": "native pixels at 320x224, measured on the rendered frame; x_in = towards the inside of the turn from the contact point, up = above the contact row",
     "tolerance_px": 2,
     "steps": [
-      { "step": 0, "bbox_w": 31, "bbox_h": 71, "tail_light": [0, 35.3],    "helmet": [0, 66.1],    "contact_shift_px": 0,    "apparent_axis_deg": 0 },
-      { "step": 1, "bbox_w": 35, "bbox_h": 69, "tail_light": [13.2, 31.3], "helmet": [13.0, 63.7], "contact_shift_px": 9.5,  "apparent_axis_deg": 23 },
-      { "step": 2, "bbox_w": 45, "bbox_h": 61, "tail_light": [18.7, 28.4], "helmet": [26.1, 55.5], "contact_shift_px": 17.5, "apparent_axis_deg": 35 },
-      { "step": 3, "bbox_w": 58, "bbox_h": 53, "tail_light": [25.1, 27.6], "helmet": [36.7, 47.3], "contact_shift_px": 23.0, "apparent_axis_deg": 43 }
+      {
+        "step": 0,
+        "bbox_w": 31,
+        "bbox_h": 71,
+        "tail_light": [
+          0,
+          35.3
+        ],
+        "helmet": [
+          0,
+          66.1
+        ],
+        "contact_shift_px": 0,
+        "apparent_axis_deg": 0
+      },
+      {
+        "step": 1,
+        "bbox_w": 35,
+        "bbox_h": 69,
+        "tail_light": [
+          13.2,
+          31.3
+        ],
+        "helmet": [
+          13.0,
+          63.7
+        ],
+        "contact_shift_px": 9.5,
+        "apparent_axis_deg": 23
+      },
+      {
+        "step": 2,
+        "bbox_w": 45,
+        "bbox_h": 61,
+        "tail_light": [
+          18.7,
+          28.4
+        ],
+        "helmet": [
+          26.1,
+          55.5
+        ],
+        "contact_shift_px": 17.5,
+        "apparent_axis_deg": 35
+      },
+      {
+        "step": 3,
+        "bbox_w": 58,
+        "bbox_h": 53,
+        "tail_light": [
+          25.1,
+          27.6
+        ],
+        "helmet": [
+          36.7,
+          47.3
+        ],
+        "contact_shift_px": 23.0,
+        "apparent_axis_deg": 43
+      }
     ],
     "upright_bands_rows_from_top": [
-      { "part": "helmet",          "rows": [0, 7],   "width_px": 13 },
-      { "part": "torso and arms",  "rows": [8, 31],  "width_px": { "shoulders": 24, "elbows": 31, "hands": 30 } },
-      { "part": "tail and seat",   "rows": [32, 40], "width_px": { "tail_unit": 21, "with_knees": 30 } },
-      { "part": "rear tyre",       "rows": [41, 70], "width_px": 12 }
+      {
+        "part": "helmet",
+        "rows": [
+          0,
+          7
+        ],
+        "width_px": 13
+      },
+      {
+        "part": "torso and arms",
+        "rows": [
+          8,
+          31
+        ],
+        "width_px": {
+          "shoulders": 24,
+          "elbows": 31,
+          "hands": 30
+        }
+      },
+      {
+        "part": "tail and seat",
+        "rows": [
+          32,
+          40
+        ],
+        "width_px": {
+          "tail_unit": 21,
+          "with_knees": 30
+        }
+      },
+      {
+        "part": "rear tyre",
+        "rows": [
+          41,
+          70
+        ],
+        "width_px": 12
+      }
     ],
-    "tail_light_px": [8, 4],
-    "shadow_upright_px": [29, 16]
+    "tail_light_px": [
+      8,
+      4
+    ],
+    "shadow_upright_px": [
+      29,
+      16
+    ],
+    "upright_legs": {
+      "knees_rows_from_top": [
+        27,
+        31
+      ],
+      "knees_half_width_px": 15,
+      "lower_leg_and_boot_rows_from_top": [
+        33,
+        47
+      ],
+      "lower_leg_distance_from_centre_px": [
+        8.5,
+        15.5
+      ],
+      "boot_sole_row_from_top": 50,
+      "note": "Measured by the lead on the reference upright frame (frame 1800, t = 30.000 s; colour-class map of rows 178-222). Thighs and knees form the wide band at rows 27-31; the lower legs and boots run DOWN beside the upper half of the rear tyre, rows 33-47, 8.5 to 15.5 px either side of the centre line; dark soles and pegs end near row 50. Flat view at 10 degrees: boot soles about 0.37-0.44 m above the road, boots 0.18-0.33 m from the centre line (computed), which is the dimension sheet's footpeg (0.38 m up, 0.17 m out, 0.45 m ahead of the rear contact)."
+    }
   },
-  "_notes": "Targets are measured on the reference video (reference/03-proportions.md, sections 2 and 3.3; mean of left and right poses). 'helmet' = centroid of the top 8 rows of the sprite mask; 'tail_light' = centroid of the tail-light pixels; 'apparent_axis_deg' = angle of the line contact -> tail light against vertical, on screen (not the 3-D roll: reference/06-targets.md section 3). contact_shift_m = contact_shift_px / 47.166 (computed): the tyre contact sits that far to the OUTSIDE of the turn from the rider's reference line, so the seat stays centred while the tyre swings out."
+  "_notes": "Targets are measured on the reference video (reference/03-proportions.md, sections 2 and 3.3; mean of left and right poses). 'helmet' = centroid of the top 8 rows of the sprite mask; 'tail_light' = centroid of the tail-light pixels; 'apparent_axis_deg' = angle of the line contact -> tail light against vertical, on screen (reference/06-targets.md section 3). contact_shift_m = contact_shift_px / 47.166 (computed): the tyre contact sits that far to the OUTSIDE of the turn from the rider's reference line, so the seat stays centred while the tyre swings out."
 }

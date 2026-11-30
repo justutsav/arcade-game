@@ -4,6 +4,8 @@
   'use strict';
   const W = 320, H = 224;
   const opts = { sprites: true, riders: true, shadows: true, hud: true, debug: false, paused: false };
+  const TAG_M = 60;  // LAN name tags only for riders this near (metres); further ones pile up at the horizon
+  const tags = [];   // name tags drawn in the last frame (read by the LAN tests)
   let ctx, img, D, F, HY, CAMH, PZ, PPM, fontTints = {}, boxCache = {};
 
   function init(canvas, images, data) {
@@ -137,13 +139,35 @@
     const ax = sx - shift;
     const off = Math.abs(r.x) > g.road.half_width_m && r.v > 1;
     const shake = off && (g.tick >> 1) % 2 ? g.pl.offroad_shake_px : 0;
-    if (opts.shadows) drawFrame('riders', 'fx/shadow_' + name, ax, sy, ppm, clipY);
     const s = ppm / PPM, frames = D.atlases.riders ? D.atlases.riders.frames : {};
     let key = `${r.skin}/${name}`;
-    if (s <= 0.25 && frames[key + '@4']) key += '@4';
-    else if (s <= 0.5 && frames[key + '@2']) key += '@2';
-    else if (r.brake && frames[key + '_b']) key += '_b';
-    return drawFrame('riders', key, ax, sy - shake, ppm, clipY);
+    // shortcut: a nearest-neighbour downscale of the full frame drops the rider below about 6 px (75 m and further),
+    // so draw a suit-coloured dot there; goes away by itself once the atlas has @4 frames (CONTRACT.md 3.2).
+    const fr = frames[key], dh = fr ? fr.h * ppm / fr.ppm : 99;
+    if (dh < 6 && !frames[key + '@4']) {
+      const h = Math.max(1, Math.round(dh / 2)), y = Math.round(sy) - h;
+      if (y < clipY) fill((D.palette.rivals.find(p => p.id === r.skin) || D.palette.player).suit_primary, Math.round(ax), y, 1, Math.min(h, clipY - y));
+      return null;
+    }
+    // Side view (CONTRACT.md 3.1): the angle from the camera axis to the rider minus how far the road has turned
+    // right by then; positive shows the bike's left side. The local rider is always seen straight from behind.
+    let view = '';
+    if (r !== g.local) {
+      const k = Math.floor(r.z / g.road.segment_m) - (pr.base + 1);
+      const turned = k >= 0 && k + 1 < pr.P.length ? Math.atan((pr.P[k + 1].xw - pr.P[k].xw) / g.road.segment_m) : 0;
+      const psi = (Math.atan2(sx - W / 2, F) - turned) * 180 / Math.PI;
+      const y = Math.max(-40, Math.min(40, Math.round(psi / 20) * 20));
+      if (y && frames[`${key}#y${y}`]) view = `#y${y}`;
+    }
+    if (opts.shadows) drawFrame('riders', frames[`fx/shadow_${name}${view}`] ? `fx/shadow_${name}${view}` : 'fx/shadow_' + name, ax, sy, ppm, clipY);
+    key += view;
+    const size = s <= 0.25 && frames[key + '@4'] ? '@4' : s <= 0.5 && frames[key + '@2'] ? '@2' : '';
+    key += size || (r.brake && !view && frames[key + '_b'] ? '_b' : '');
+    const box = drawFrame('riders', key, ax, sy - shake, ppm, clipY);
+    // Turning tyre (CONTRACT.md 3.1): the second tread pattern is drawn over the tyre on alternate stretches of road.
+    const tread = `fx/tread_${name}${view}${size}`;
+    if (Math.floor(r.z / g.pl.tread_phase_m) % 2 && frames[tread]) drawFrame('riders', tread, ax, sy - shake, ppm, clipY);
+    return box;
   }
 
   function drawSprites(g, pr) {
@@ -166,6 +190,7 @@
     }
     items.sort((a, b) => b.depth - a.depth);
     let localBox = null;
+    const want = [];
     for (const it of items) {
       if (it.s) {
         const p = P[it.k];
@@ -173,7 +198,17 @@
       } else {
         const box = drawRider(g, pr, it.r, it.depth, it.clip);
         if (it.r === g.local) localBox = box;
+        else if (box && it.r.name && it.depth <= TAG_M) want.push({ name: it.r.name, depth: it.depth, cx: box.dx + box.dw / 2, y: box.dy - 10 });
       }
+    }
+    // LAN players' names, nearest first, over everything; a tag that would cover a nearer one is left out
+    tags.length = 0;
+    const c = D.font ? D.font.cell : 8;
+    for (const t of want.sort((a, b) => a.depth - b.depth)) {
+      const w = String(t.name).length * c, x = Math.round(t.cx - w / 2);
+      if (tags.some(o => x < o.x + o.w + 2 && o.x < x + w + 2 && t.y < o.y + o.h && o.y < t.y + c)) continue;
+      tags.push({ name: t.name, depth: t.depth, x, y: t.y, w, h: c });
+      text(t.name, t.cx, t.y, D.palette.hud.text, 1, 0.5);
     }
     return localBox;
   }
@@ -245,7 +280,8 @@
     text('SCORE ' + String(Math.round(g.score)).padStart(6, '0'), 296, 8, hud.text, 1, 1);
     text('BEST  ' + String(Math.max(g.best, Math.round(g.score))).padStart(6, '0'), 296, 18, hud.accent, 1, 1);
     text(g.course.track.name, 296, 32, hud.text, 1, 1);
-    text(`STAGE ${g.courseIndex + 1}/${D.tracks.length}`, 296, 42, hud.text, 1, 1);
+    const stage = 1 + g.course.checkpointsZ.filter(cz => L.z >= cz).length;
+    text(`COURSE ${g.courseIndex + 1}/${D.tracks.length} STAGE ${stage}/${g.course.checkpointsZ.length + 1}`, 296, 42, hud.text, 1, 1);
     // Course progress, right edge: start at the bottom, goal at the top.
     const px = 304, py = 6, ph = 46, goal = g.course.goalZ;
     fill(hud.panel, px, py, 8, ph);
@@ -352,5 +388,5 @@
     return pr;
   }
 
-  root.Render = { init, draw, opts };
+  root.Render = { init, draw, opts, tags };
 })(window);

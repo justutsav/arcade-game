@@ -79,6 +79,32 @@ for s_ in poses[1:]:
     hx, hu = roll_from_point(*s_["helmet"], h=1.25, y_a=1.00)
     print(f"{s_['step']}     {tx:5.1f} {tu:5.1f} {(tx + tu) / 2:5.1f}                     {hx:5.1f} {hu:5.1f} {(hx + hu) / 2:5.1f}")
 
+# ---- sprite camera: the rider art is a flat (orthographic) view, not the road camera's close perspective -----------
+# Evidence (all from the measured upright sprite, note 03): the shadow is 16 rows tall for a bike about 2.05 m long
+# (note 04 sheet row 2); the widths in pixels divided by ppm give real-life sizes without any shrink with depth.
+BIKE_LEN, SHADOW_ROWS, OUTLINE = 2.05, 16, 2
+elev_from_shadow = math.degrees(math.asin(SHADOW_ROWS / (BIKE_LEN * ppm)))
+ELEV = math.radians(10.0)                                  # chosen: rounds the shadow figure, fits the sprite height
+print(f"\nsprite camera: elevation from the shadow {elev_from_shadow:.1f} deg; using {math.degrees(ELEV):.0f} deg, orthographic, {ppm:.2f} px/m")
+rows = lambda h, y: ppm * (h * math.cos(ELEV) + y * math.sin(ELEV))    # rows above the contact for height h, y ahead
+print(f"  upright sprite height with helmet top 1.34 m, 1.0 m ahead: {rows(1.34, 1.0):.1f} rows (target 71)")
+print(f"  rear tyre top (0.636 m): {rows(TYRE_OD, 0):.1f} rows (target 30)")
+print(f"  tail light height implied by 35.3 rows, 0.3 m behind the contact: {(35.3 / ppm + 0.3 * math.sin(ELEV)) / math.cos(ELEV):.3f} m")
+print(f"  helmet centre height implied by 66.1 rows, 1.0 m ahead: {(66.1 / ppm - 1.0 * math.sin(ELEV)) / math.cos(ELEV):.3f} m")
+for name, px in (("helmet", 13), ("shoulders", 24), ("elbows", 31), ("knees", 30), ("tail unit", 21), ("rear tyre", 12)):
+    print(f"  {name:10s} {px:2d} px -> {(px - OUTLINE) / ppm:.3f} m without the 2 outline pixels")
+
+def roll_ortho(x_in, up, h, y_a):
+    from_x = math.degrees(math.asin(min(1.0, x_in / (ppm * h))))
+    cos_t = (up / ppm - y_a * math.sin(ELEV)) / (h * math.cos(ELEV))
+    return from_x, math.degrees(math.acos(max(-1.0, min(1.0, cos_t))))
+
+print("step  tail light -> bike roll (from x, from up, mean)   helmet -> body lean (from x, from up, mean)   [orthographic]")
+for s_ in poses[1:]:
+    tx, tu = roll_ortho(*s_["tail_light"], h=0.813, y_a=-0.30)
+    hx, hu = roll_ortho(*s_["helmet"], h=1.247, y_a=1.00)
+    print(f"{s_['step']}     {tx:5.1f} {tu:5.1f} {(tx + tu) / 2:5.1f}                     {hx:5.1f} {hu:5.1f} {(hx + hu) / 2:5.1f}")
+
 if "--check" in sys.argv:
     road = json.loads((ROOT / "assets/roads/road.json").read_text())
     cam, rd = road["camera"], road["road"]

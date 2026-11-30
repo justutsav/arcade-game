@@ -29,43 +29,42 @@ def sw(c, hold, hill=0):  # long sweeper: slow ease in and out
 
 COURSES = {}
 
-# Easy: wide-open causeway, long straights, gentle bends, low swells.
+# Every course follows the reference figures of note 02 A5 (reference/06-targets.md section 2): long hard bends whose
+# hold outlasts the draw distance (164 segments) so the road tip swings up to about 98 px, flat stretches longer than
+# the draw distance (ground top on row 128), and a few long climbs and drops that move the ground top to rows 86-159.
+# Bends alternate so the heading stays within about +-80 degrees (the route never crosses itself). Stages ~2.3 km.
+
+# Easy: wide-open causeway, slightly gentler bends (0.40 at most to the left), longer straights.
 COURSES["coral-causeway"] = dict(
-    order=1, name="Coral Causeway", theme="coral-causeway", slack=1.20, seed=11,
+    order=1, name="Coral Causeway", theme="coral-causeway", slack=1.30, seed=11,
     sections=[
-        st(330), sw(0.10, 200, 10), st(260, 6), bd(0.22, 90), st(200, -14),
-        bd(0.10, 70), bd(-0.10, 70), st(340, 16), sw(0.10, 260, -8), st(240, -6),
-        bd(-0.22, 100, 10), st(200, 8), sw(-0.10, 200, -14), st(150, -8),
-        bd(0.22, 80), bd(-0.22, 80, 10), st(260, 10), bd(-0.22, 90, -10), st(200, -10),
-        sw(-0.10, 300, 14), st(200, 6), bd(0.22, 100, -12), st(260, -12), sw(0.12, 240, 8),
-        bd(0.33, 70, 6), st(180, -14), bd(-0.33, 70), st(240, 10), bd(0.22, 100, -6), st(400, -2),
+        st(200), bd(-0.36, 150), st(200), bd(0.44, 320, 72), st(220, -10), bd(-0.40, 340, 8),
+        st(150, -20), sw(0.25, 160, -20), bd(-0.30, 140), st(160, 12), bd(0.44, 300, 8),
+        st(120, 15), bd(-0.36, 300, 15), sw(-0.2, 30, -10), sw(0.2, 30), bd(0.30, 150, -44), st(100),
+        bd(-0.36, 170), bd(0.44, 310, 10), st(250, -12), bd(-0.40, 320, 20), st(150, 20), bd(0.30, 140),
+        bd(-0.30, 140), sw(0.2, 30, 10), sw(-0.2, 30), bd(0.44, 300), st(150, -20), bd(-0.36, 150, -26), st(250),
     ])
 
-# Medium: rolling ridge road, a few tight bends, S-bends and a real crest and dip.
+# Medium: rolling ridge road, hard bends both ways, a long climb and a long drop.
 COURSES["maple-ridge"] = dict(
-    order=2, name="Maple Ridge", theme="maple-ridge", slack=1.12, seed=22,
+    order=2, name="Maple Ridge", theme="maple-ridge", slack=1.25, seed=22,
     sections=[
-        st(300), bd(0.22, 110, 8), st(150, 4), bd(0.22, 80, 4), bd(-0.22, 80, 4), st(200, 12),
-        bd(0.33, 150, -6), st(160, 10), sw(-0.12, 240, -14), st(130, -22), bd(-0.22, 100, 6),
-        st(230, 14), bd(-0.33, 80, 4), bd(0.33, 80, -8), st(160, -10), sw(-0.15, 220, 16),
-        st(220, 10), bd(0.33, 90, -8), st(140, -12), bd(0.22, 100, -6), st(180, 10),
-        bd(0.10, 70), bd(-0.22, 70), bd(0.33, 70, 4), st(220, -16), bd(-0.44, 130, 8), st(120, 14),
-        bd(-0.44, 60, -10), st(200, -12), bd(0.22, 90, 6), st(260, 16), sw(0.12, 240, -6),
-        bd(-0.22, 90, -10), st(400, -10),
+        st(200), bd(-0.40, 140), st(150), bd(0.44, 330, 72), st(180, -10), bd(-0.40, 350, 8),
+        st(120, -15), bd(0.30, 130, -20), bd(-0.33, 130), st(160, 12), bd(0.44, 320, 8),
+        st(100, 20), bd(-0.40, 340, 20), sw(-0.2, 20, -10), sw(0.2, 20), bd(0.33, 140, -44), bd(-0.36, 150),
+        bd(0.44, 330, 10), st(200, -12), bd(-0.40, 330, 25), st(120, 20), bd(0.33, 130), bd(-0.33, 130),
+        sw(0.2, 20, 10), sw(-0.2, 20), bd(0.44, 320), st(140, -20), bd(-0.36, 160, -26), st(250),
     ])
 
-# Hard: night mountain pass, short straights, tight bends back to back, steep climbs and drops.
+# Hard: night mountain pass, the hardest bends both ways back to back, steep climbs and drops, short straights.
 COURSES["aurora-pass"] = dict(
-    order=3, name="Aurora Pass", theme="aurora-pass", slack=1.05, seed=33,
+    order=3, name="Aurora Pass", theme="aurora-pass", slack=1.20, seed=33,
     sections=[
-        st(280), bd(0.33, 80, 10), st(120, 8), bd(-0.33, 60, 6), bd(0.33, 60, 6), st(150, 16),
-        bd(0.44, 130, -6), st(110, -12), sw(-0.15, 180, 14), st(100, -24), bd(-0.33, 70, -4),
-        st(160, 14), bd(0.22, 50, 6), bd(-0.33, 50, 6), bd(0.44, 50, 10), st(130, 14),
-        bd(-0.44, 140, -16), st(110, -16), sw(0.18, 200, 10), st(140, -14), bd(0.33, 70, 14),
-        st(150, 14), bd(0.33, 70, -14), bd(-0.33, 70, -10), st(150, -14), sw(-0.18, 180, 16),
-        st(100, 4), bd(0.44, 60, -12), st(140, 10), bd(-0.44, 60, 6), bd(0.33, 60, -6), st(200, 14),
-        bd(0.44, 50, 6), bd(-0.44, 50, -6), st(150, -12),
-        bd(0.33, 80, 10), st(180, -10), bd(-0.22, 90, 4), st(400, -12),
+        st(200), bd(-0.40, 150), st(120), bd(0.44, 340, 64), st(150, -10), bd(-0.44, 330, 8),
+        st(100, -15), bd(0.36, 130, -22), bd(-0.36, 130), st(150, 12), bd(0.44, 340, 8),
+        st(100, 25), bd(-0.44, 330, 20), sw(-0.2, 10, -10), sw(0.2, 10), bd(0.36, 140, -44), bd(-0.40, 140),
+        bd(0.44, 340, 10), st(180, -12), bd(-0.44, 320, 25), st(100, 20), bd(0.36, 130), bd(-0.36, 130),
+        sw(0.2, 10, 10), sw(-0.2, 10), bd(0.44, 330), st(120, -18), bd(-0.40, 160, -28), st(250),
     ])
 
 

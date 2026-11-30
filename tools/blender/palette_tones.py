@@ -64,7 +64,8 @@ def check_contrast(material_tones, outline, min_dist):
 
 def build_palette(cfg):
     """Config -> (material tones, palette hex list, {tone hex: darkest tone hex of its material},
-    {material: tone hexes it adds to the palette}). Raises on low contrast or an ambiguous darkest tone."""
+    {material: tone hexes it adds to the palette}). Raises on low contrast. A tone in two ramps takes the
+    darker of their darkest tones as its line tone."""
     mat_tones = {name: tones_for(spec, cfg["tones"]) for name, spec in cfg["colours"].items()}
     check_contrast(mat_tones, hex_to_rgb(cfg["outline"]), cfg["tones"]["min_distance_rgb"])
     palette, darkest, added = [], {}, {}
@@ -74,7 +75,7 @@ def build_palette(cfg):
             if h not in palette:
                 palette.append(h)
                 added.setdefault(name, []).append(h)
-            if darkest.setdefault(h, rgb_to_hex(tones[0])) != rgb_to_hex(tones[0]):
-                raise ValueError(f"tone {h} belongs to materials with different darkest tones; "
-                                 f"give it one tone set in sprite_config.json")
+            d = rgb_to_hex(tones[0])
+            if darkest.setdefault(h, d) != d:  # a tone shared by two ramps (e.g. the grey tyre sheen = white-ramp shadow)
+                darkest[h] = min(darkest[h], d, key=lambda c: sum(hex_to_rgb(c)))  # the darker line tone wins
     return mat_tones, palette, darkest, added

@@ -62,6 +62,7 @@ HANDLING = """() => {
   for (let t = 0; t < 180; t++) Sim.step(g, { steer: 0, throttle: true });
   const offKmh = g.local.v * 3.6;
   g = mk(); g.local.v = 275 * KMH;
+  for (const seg of g.course.segments) seg.curve = 0;  // boost on a straight road, whatever the first course does
   for (let t = 0; t < 360; t++) Sim.step(g, { steer: 0, throttle: true, boost: true });
   const boostKmh = g.local.v * 3.6;
   g = mk(); g.local.v = 200 * KMH; let low = 0;

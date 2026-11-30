@@ -41,10 +41,13 @@ sy = HORIZON_Y - f * (y - camY) / z
 - A sprite authored at `ppm_art` pixels per metre is drawn at depth z with scale `ppm(z) / ppm_art`,
   nearest-neighbour. Rider sprites are authored at exactly `PPM`, so the player is drawn 1:1 and a rival at depth z
   is drawn at scale `PLAYER_Z / z`.
-- Blender renders rider sprites with this same camera: level, at height `CAM_H`, `PLAYER_Z` behind the rear-tyre
-  contact point, focal length `f`, vertical lens shift so that the horizon lands on `HORIZON_Y`. The bike is rendered
-  where the game draws it, then the sprite canvas is cropped around the anchor. Proof required from the rider builder:
-  a 1 m pole standing on the anchor renders `PPM` px tall with its foot on `PLAYER_ROW`.
+- Rider sprites are NOT rendered with this perspective camera. Sprite art is a flat view: an orthographic camera
+  behind the bike, looking forward and down by `sprite_camera.elevation_deg` (10 degrees, `poses.json`), at exactly
+  `PPM` pixels per metre everywhere. (Corrected after the owner's review of draft v1: the close perspective camera
+  looks down on the bike, shrinks the rider against the rear tyre and hides the legs. The measured sprite fits the
+  flat view: `reference/06-targets.md` section 3a.) Proof required from the rider builder: a 1 m vertical pole on
+  the anchor renders `PPM * cos(10 deg)` = 46.45 px tall, and a 1 m line on the road pointing forward from the anchor
+  renders `PPM * sin(10 deg)` = 8.19 px tall, both with their foot on the anchor row.
 
 Curves use the standard pseudo-3-D accumulation: walking forward from the camera segment by segment,
 `x_offset += dx; dx += segment_m * segment.curve` (curve in radians per segment, + = right).
@@ -59,11 +62,28 @@ Curves use the standard pseudo-3-D accumulation: walking forward from the camera
 - Rider ids ("skins"): `player`, then the rival ids `r1`..`r6` from `design/palette.json`: 7 riders in total.
   All 7 have the identical frame set, because in LAN play any of them can be the local player.
 - Every lean frame of every rider also exists as `<name>_b` with the tail light lit (braking).
+- Side views (owner's review of draft v1): a rider who is off to the side of the camera, or turned by a bend, is
+  seen in rear three-quarter view. Every lean frame therefore also exists for the view angles -40, -20, 20 and 40
+  degrees, with the suffix `#y<degrees>`: `r1/lean_L2#y20`, `player/lean_C0#y-40`. Positive = the bike's LEFT side
+  shows (the rider is to the right of the camera's axis, or the road ahead bends left); negative = its right side.
+  The plain name is the straight rear view (0 degrees). Same anchor rule (rear-tyre contact). Rendered by turning the
+  bike about the vertical axis through the contact point, nose to the LEFT for positive angles, with the same
+  sprite camera. Shadows exist for the same views: `fx/shadow_<frame>#y<degrees>`. No `_b` for side views.
+- View choice in the engine: `psi = atan2(dx, dz) - dheading` in degrees, where `dx` is the rider's sideways offset
+  from the camera (+ right), `dz` its depth, `dheading` the road's heading at the rider minus the heading at the
+  camera (+ = turned right, the sum of the segment curves between them: a bike turned right shows its right side).
+  Use the nearest of -40, -20, 0, 20, 40;
+  fall back to the plain frame when a side view is missing. The local rider always uses the plain frame.
 - Files: `assets/sprites/player/<frame>.png`, `assets/sprites/rivals/<rival id>/<frame>.png` (rival ids from
   `design/palette.json`), plus `_contact.png` (labelled sheet at 4x) and `_lean.gif` (lean sweep at 4x) per folder.
 - Shadow: one frame per lean frame, `assets/sprites/fx/shadow_<frame>.png` (atlas keys `fx/shadow_lean_C0`,
   `fx/shadow_lean_L1`, ...): the palette's `global.shadow` colour, opaque, binary alpha, same canvas and anchor as
   the rider frame. The engine draws it under the rider (all riders share these 7 frames).
+- Turning tyre: the rear tyre's tread has two patterns. The rider frames carry pattern A; pattern B is a small
+  overlay holding only the tyre pixels that differ, `fx/tread_<frame>` (also per side view and small size:
+  `fx/tread_lean_R2#y20@2`), same canvas and anchor, shared by all skins. The engine draws the overlay over the
+  rider frame while `floor(z / tread_phase_m)` is odd (`road.json`, 6.5 m: each pattern holds 5 ticks at 280 km/h,
+  longer when slower, and the tyre stands still when the bike does).
 - Contact shift: a leaning bike is drawn with its anchor moved to the OUTSIDE of the turn by
   `contact_shift_m[|lean|]` from `poses.json` (scaled with depth like everything else), so the seat stays on the
   rider's line and the tyre swings out: `anchor_x = rider_x - sign(lean) * shift`, lean + = right.
@@ -92,7 +112,8 @@ Curves use the standard pseudo-3-D accumulation: walking forward from the camera
   the same pipeline at 1/2 and 1/4 size, with `ppm` halved / quartered and their own anchor. The engine never
   enlarges a sprite it could take from a bigger variant: with `s = ppm(z) / PPM`, it uses `@4` when `s <= 0.25`,
   `@2` when `s <= 0.5`, else the full frame, and scales that variant down nearest-neighbour. No `_b` at small sizes,
-  and no small shadow frames: the full shadow frame is scaled down.
+  and no small shadow frames: the full shadow frame is scaled down. Side views exist at the small sizes too:
+  `<skin>/<frame>#y20@2`.
 - Scenery atlas `roadside`: keys `<theme id>/<object id>` (ids from `design/palette.json`). Anchor = bottom centre
   on the ground. Gates that span the road, per theme: `<theme id>/gantry` (START), `<theme id>/checkpoint`,
   `<theme id>/goal`; neutral versions exist as `common/gantry`, `common/checkpoint`, `common/goal`. Their start lamps
@@ -196,8 +217,10 @@ With `capture=1` in the URL the page must not start its own animation loop or ti
 
 - The host runs one command (`node server/server.js`, no npm packages); friends on the same network open
   `http://<host ip>:<port>/` in a browser. Nothing to install on their machines.
-- Up to 7 riders per race: each person picks a skin, AI fills the rest. Everyone sees their own chase view; the
-  others appear on the road as riders.
+- Up to 7 players per race, each with their own skin. AI traffic is the course's own rival count (10-14 riders,
+  at most 16), as in single-player. Everyone sees their own chase view; the others appear on the road as riders with
+  a name tag when they are within 60 m. Players start side by side, 1.4 m apart, in lobby order. P (pause) is off
+  in LAN play.
 - Each browser simulates its own rider and sends `{ z, x, v, lean, brake }` about 20 times per second; the server
   relays, runs the lobby, the start countdown and the results. AI riders are simulated by one browser (the host
   player) and relayed like any other rider, so everybody sees the same traffic.
@@ -226,7 +249,7 @@ Client to server:
 | `{"t":"start","course":"<course id>"}` | host only: start the countdown |
 | `{"t":"state","z":0,"x":0,"v":0,"lean":0,"brake":0}` | own rider, about 20 per second during a race |
 | `{"t":"ai","riders":[{"i":0,"skin":"r2","z":0,"x":0,"v":0,"lean":0}]}` | host only: the AI riders, 10-20 per second; `i` 0..15, at most 8 riders per message (send two messages for more) |
-| `{"t":"finish","time":83.25}` | own race time in seconds |
+| `{"t":"finish","time":83.25}` | crossed the goal; the server ranks by its own clock (time since the countdown ended) and only range-checks `time`; a finish earlier than the course length at 120 m/s is refused. `"time": null` means the player's time ran out: not ranked, but counted as done |
 
 Server to client:
 
@@ -237,7 +260,7 @@ Server to client:
 | `{"t":"countdown","course":"<id>","seed":12345,"start_in_ms":3000}` | race starts when the countdown ends; `seed` drives the AI |
 | `{"t":"state","id":2,"z":0,"x":0,"v":0,"lean":0,"brake":0}` | another player's rider (relay) |
 | `{"t":"ai","riders":[...]}` | the host's AI riders (relay) |
-| `{"t":"results","order":[{"id":1,"name":"..","time":83.25}]}` | when everyone has finished or 20 s after the first finisher; non-finishers come last with `"time": null`; the results phase lasts 10 s, then the lobby returns with ready flags cleared |
+| `{"t":"results","order":[{"id":1,"name":"..","time":83.25}]}` | when everyone has finished or run out of time, or 20 s after the first finisher; non-finishers come last with `"time": null`; the results phase lasts 10 s, then the lobby returns with ready flags cleared |
 | `{"t":"left","id":2}` / `{"t":"host","id":3}` | a player left / new host |
 | `{"t":"error","msg":".."}` | refused request (room full, skin taken, not host...) |
 

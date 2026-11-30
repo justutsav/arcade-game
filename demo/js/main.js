@@ -8,6 +8,8 @@
   let rider = q.get('rider') || 'player';
   if (!skins.includes(rider)) { console.warn(`unknown rider "${rider}", using player`); rider = 'player'; }
   const seed = parseInt(q.get('seed'), 10);
+  if (q.has('seed') && !Number.isFinite(seed)) console.warn(`invalid seed "${q.get('seed')}", using 1`);
+  if (q.has('course') && !D.tracks.some(t => t.id === q.get('course'))) console.warn(`unknown course "${q.get('course')}", using ${D.tracks[0].id}`);
   const g = Sim.create(D, { seed: Number.isFinite(seed) ? seed : 1, autoplay: q.get('autoplay') === '1', rider,
     course: q.get('course') });
   Render.opts.debug = q.get('debug') === '1';

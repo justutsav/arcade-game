@@ -29,6 +29,7 @@ for (const f of files) {
   const h = (s) => { const i = Math.min(n - 1, Math.max(0, Math.floor(s / road.segment_m))); const t = s / road.segment_m - i; return segments[i].y0 + (segments[i].y1 - segments[i].y0) * Math.min(1, Math.max(0, t)); };
   // camera on a segment boundary, at the road height under the player + cam_h, no pitch; road points 1 m or more ahead
   let tipMin = Infinity, tipMax = -Infinity, endMin = Infinity, endMax = -Infinity;
+  const tops = [];
   for (let i = 0; i + road.draw_segments < n; i++) {
     const camY = h(i * road.segment_m + cam.player_z_m) + cam.cam_h_m;
     let top = Infinity;
@@ -37,9 +38,16 @@ for (const f of files) {
       if (row < top) top = row;
       if (k === road.draw_segments) { endMin = Math.min(endMin, row); endMax = Math.max(endMax, row); }
     }
-    tipMin = Math.min(tipMin, top); tipMax = Math.max(tipMax, top);
+    tipMin = Math.min(tipMin, top); tipMax = Math.max(tipMax, top); tops.push(top);
   }
-  if (tipMin < ROW_MIN || tipMax > ROW_MAX) fail(id, `far road tip rows ${tipMin.toFixed(1)}..${tipMax.toFixed(1)} outside ${ROW_MIN}..${ROW_MAX}`);
+  // hill_horizon_rows are the reference p1/p99 (note 02 A5, reference min 81): each course must reach them within
+  // +-6 rows (p1 80..92, p99 153..165) and never pass 75 / 170.
+  tops.sort((a, b) => a - b);
+  const p1 = tops[Math.round(0.01 * (tops.length - 1))], p99 = tops[Math.round(0.99 * (tops.length - 1))];
+  const flat = tops.filter((t) => Math.abs(t - (cam.horizon_y + cam.f_px * cam.cam_h_m / (road.draw_segments * road.segment_m))) < 0.05).length / tops.length;
+  if (p1 < ROW_MIN - 6 || p1 > ROW_MIN + 6 || p99 < ROW_MAX - 6 || p99 > ROW_MAX + 6 || tipMin < 75 || tipMax > 170)
+    fail(id, `far road tip rows p1 ${p1.toFixed(1)} p99 ${p99.toFixed(1)} (min ${tipMin.toFixed(1)} max ${tipMax.toFixed(1)}): need p1 ${ROW_MIN}+-6, p99 ${ROW_MAX}+-6, within 75..170`);
+  const curveShare = (t) => (100 * segments.filter((s) => Math.abs(s.curve) * 180 / Math.PI >= t - 1e-9).length / n).toFixed(1);
 
   const maxCurve = Math.max(...track.sections.map((s) => Math.abs(s.curve || 0)));
   if (maxCurve > road.curve_max_deg_per_segment + 1e-9) fail(id, `curve ${maxCurve} above ${road.curve_max_deg_per_segment}`);
@@ -87,7 +95,8 @@ for (const f of files) {
   console.log(`${id} (${track.theme}, order ${track.order})
   segments ${n}   length ${(length_m / 1000).toFixed(3)} km   at 250 km/h ${(length_m / KMH250).toFixed(1)} s
   max |curve| ${maxCurve} deg/seg   height ${Math.min(...ys).toFixed(1)}..${Math.max(...ys).toFixed(1)} m (range ${(Math.max(...ys) - Math.min(...ys)).toFixed(1)} m)
-  far road tip row (top of visible road) ${tipMin.toFixed(1)}..${tipMax.toFixed(1)} (allowed ${ROW_MIN}..${ROW_MAX}); row of the point 164 segments ahead ${endMin.toFixed(1)}..${endMax.toFixed(1)}
+  far road tip row (top of visible road) ${tipMin.toFixed(1)}..${tipMax.toFixed(1)}, p1 ${p1.toFixed(1)} p99 ${p99.toFixed(1)} (reference ${ROW_MIN} / ${ROW_MAX}), flat (row 128) ${(100 * flat).toFixed(1)} %; row of the point 164 segments ahead ${endMin.toFixed(1)}..${endMax.toFixed(1)}
+  segments with |curve| >= 0.2 / 0.3 / 0.4 deg: ${curveShare(0.2)} / ${curveShare(0.3)} / ${curveShare(0.4)} %
   checkpoints ${cps}   stages ${stages.join(' / ')}   time_limit_s ${track.time_limit_s} (stage 1 at 230 km/h: ${t230.toFixed(1)} s)   bonus ${track.checkpoint_bonus_s} s
   scenery: ${placed} theme objects (${placedAll} with gantries/banners), ${(placed / (length_m / 1000)).toFixed(0)} per km, rules ${track.scenery.length}, longest free gap ${gap} segments = ${gapS.toFixed(2)} s at 250 km/h
   route clearance ${clear.toFixed(0)} m, end point ${end.map((v) => v.toFixed(0)).join(', ')} m`);

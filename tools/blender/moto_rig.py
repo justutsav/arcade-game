@@ -33,6 +33,8 @@ DIMS_PATH = os.path.normpath(os.path.join(HERE, "..", "..", "assets", "source3d"
 #   {"band": axis, "lo": a, "hi": b}                          a < g_axis < b
 #   {"chevron": [z0, slope, half]}                             V on the back (gy < 0.5), point at gz = z0
 #   {"bitmap": [rows...], "box": [x0, x1, z0, z1]}             '1' cells of a pixel pattern (gx, gz)
+#   {"ring": [lo, hi]}                                         lo < radius from the box centre in the y-z plane < hi
+#   {"tread": [n, duty]}                                       n grooves around the local X axis, each duty x the pitch
 #   {"all": [mask, ...]}                                       every mask true
 DIGITS = {  # 3x5 pixel digits for the plate number (own design)
     "0": ["111", "101", "101", "101", "111"], "1": ["010", "110", "010", "010", "111"],
@@ -49,10 +51,13 @@ def number_rows(number):
     return ["0".join(d[r] for d in digs) for r in range(5)]
 
 
+TREAD = [18, 0.4]  # tread grooves around the wheel (pitch ~5 px at axle height, 1-2 rows each), owner point 14
+
+
 def material_specs(number):
     back = {"band": "y", "lo": -1, "hi": 0.10}
     return {
-        "tyre": ("tyre", []),
+        "tyre": ("tyre", [("tyre_side", {"ring": [-1, 0.385]}), ("tread", {"tread": TREAD})]),
         "rim": ("metal", []),
         "chassis": ("metal", []),
         "engine": ("seat", []),
@@ -69,10 +74,10 @@ def material_specs(number):
                                   ("body_accent", {"band": "z", "lo": -1, "hi": 0.16})]),
         "screen": ("screen", []),
         "suit": ("suit_main", []),
-        "torso": ("suit_main", [("suit_trim", {"chevron": [0.16, 0.62, 0.085]})]),
+        "torso": ("suit_main", [("suit_trim", {"chevron": [0.10, 0.62, 0.11]})]),
         "hump": ("suit_trim", [("helmet_stripe", {"stripe": "x", "c": 0.5, "half": 0.16})]),
         "helmet": ("helmet_main", [("helmet_stripe", {"stripe": "x", "c": 0.5, "half": 0.13}),
-                                   ("helmet_ring", {"band": "z", "lo": -1, "hi": 0.17}),
+                                   ("helmet_ring", {"band": "z", "lo": -1, "hi": 0.48}),  # high enough to show above the hump
                                    ("visor", {"all": [{"band": "y", "lo": 0.62, "hi": 2},
                                                       {"band": "z", "lo": 0.33, "hi": 0.62}]})]),
         "trim": ("suit_trim", []),
@@ -111,6 +116,7 @@ ALLOWED_CONTACT = {
     ("torso", "tank"), ("torso", "seat"), ("pelvis", "seat"), ("pelvis", "tail_unit"), ("pelvis", "tank"),
     ("pelvis", "tail_hump"), ("thigh", "seat"), ("thigh", "tail_unit"), ("thigh", "tank"), ("thigh", "tail_hump"),
     ("knee", "tank"), ("upper_arm", "tank"), ("forearm", "tank"), ("forearm", "clipon"), ("glove", "clipon"), ("boot", "footpeg"),
+    ("shin", "tank"),  # the outside leg clamps the tank at full lean
 }
 # Joints tested for lying inside a bike part, and the rider part each one belongs to.
 JOINT_PARTS = {"elbow": "elbow", "knee": "knee", "ankle": "boot", "hip": "thigh"}
@@ -119,7 +125,8 @@ JOINT_PARTS = {"elbow": "elbow", "knee": "knee", "ankle": "boot", "hip": "thigh"
 SEGMENTS = {"tyre_around": 48, "tyre_arc": 12, "blob_u": 24, "blob_v": 14, "tube": 16}
 
 POSE_KEYS = ("roll_deg", "hip_shift_m", "hip_drop_m", "hip_fwd_m", "torso_pitch_deg", "torso_roll_deg", "torso_yaw_deg",
-             "head_roll_deg", "head_yaw_deg", "knee_out_in_m", "knee_out_out_m", "knee_drop_in_m", "elbow_out_m", "elbow_up_out_m")
+             "head_roll_deg", "head_yaw_deg", "knee_out_in_m", "knee_out_out_m", "knee_drop_in_m", "elbow_out_m", "elbow_up_out_m", "elbow_out_in_m",
+             "ankle_out_in_m", "ankle_drop_in_m")
 SIGNED_KEYS = ("roll_deg", "hip_shift_m", "torso_roll_deg", "torso_yaw_deg", "head_roll_deg", "head_yaw_deg")
 
 
@@ -379,7 +386,7 @@ def build(d):
         pc = Vector((0, rear_y + d["plate_dy"], tl_z + d["plate_dz"]))
         blob("number_plate", "number_plate", root, pc, Vector(d["number_plate_radii"]),
              axes=_box_axes(d["number_plate_tilt_deg"]), p=8.0)
-        tube("plate_hanger", "plate_hanger", root, pc + Vector((0, 0.03, 0.02)), Vector((0, rear_y + 0.20, tc.z - tr.z * 0.6)),
+        tube("plate_hanger", "plate_hanger", root, pc + Vector((0, 0.03, 0.02)), Vector((0, rear_y + tr.y, tc.z - tr.z * 0.6)),
              0.02, 0.02)
 
     ex = var["exhaust"]
@@ -457,11 +464,16 @@ def rider_joints(d, pose):
         shoulder = j["shoulder_c"] + X * (sx * d["shoulder_half_width"]) + Y * d["shoulder_fwd"]
         grip = flip(d["grip"])
         outside = bool(inside) and sx != inside  # the outside arm reaches across the tank: its elbow goes out and up
-        lift = Vector((pose["elbow_out_m"], 0, pose["elbow_up_out_m"])) if outside else Vector((0, 0, 0))
+        if outside:
+            lift = Vector((pose["elbow_out_m"], 0, pose["elbow_up_out_m"]))
+        else:  # the inside elbow drops out and down toward the road (technique note 05, section 2)
+            lift = Vector((pose["elbow_out_in_m"], 0, -pose["elbow_out_in_m"])) if inside else Vector((0, 0, 0))
         elbow, wrist = two_bone_ik(shoulder, grip, d["upper_arm_length"], d["forearm_length"],
                                    shoulder + flip(d["elbow_pole"] + lift))
         hip = hip_c + hip_side * sx
         ankle_t = flip(d["footpeg"] + d["ankle_from_peg"])
+        if sx == inside:  # inside foot on its toes (ball of the foot stays on the peg), heel dropped out and down
+            ankle_t = ankle_t + flip(Vector((pose["ankle_out_in_m"], 0, -pose["ankle_drop_in_m"])))
         knee_out = pose["knee_out_in_m"] if sx == inside else pose["knee_out_out_m"]
         knee_drop = pose["knee_drop_in_m"] if sx == inside else 0.0
         pole = hip + flip(d["knee_pole"] + Vector((knee_out, 0, -knee_drop)))
@@ -477,10 +489,11 @@ def build_rider(d, pose, parent):
     X, Y, Z = j["axes"]
     tr = d["torso_radii"]
     tl = d["torso_length"]
-    blob("pelvis", "pelvis", parent, j["hip_c"] + Z * 0.04 - Y * 0.02, Vector((d["hip_half_width"] + 0.075, 0.13, 0.12)),
+    # pelvis stays inside the torso's back surface, so the back (and its chevron) reads down to the seat
+    blob("pelvis", "pelvis", parent, j["hip_c"] + Z * 0.04 + Y * 0.03, Vector((d["hip_half_width"] + 0.05, 0.09, 0.11)),
          axes=(X, Y, Z), p=2.4)
     torso_c = j["hip_c"] + Z * (tl * 0.55)
-    blob("torso", "torso", parent, torso_c, Vector((tr[0], tr[1], tl * 0.56)), axes=(X, Y, Z), p=2.5, taper=1.0)
+    blob("torso", "torso", parent, torso_c, Vector((tr[0], tr[1], tl * 0.56)), axes=(X, Y, Z), p=3.2, taper=1.0)
     hump = d["hump"]  # aero hump high on the back, between the shoulder blades
     blob("hump", "hump", parent, j["hip_c"] + Z * (tl * hump[3]) - Y * (tr[1] * hump[4]), Vector(hump[:3]),
          axes=(X, Y, Z), p=2.3)

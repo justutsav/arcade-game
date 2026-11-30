@@ -23,7 +23,8 @@ const BASE_HEADERS = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'n
   'Cross-Origin-Resource-Policy': 'same-origin' }; // no other site may frame the lobby or embed the files
 const SKINS = ['player', 'r1', 'r2', 'r3', 'r4', 'r5', 'r6'];
 const MAX_PLAYERS = 7;
-const MAX_AI = 6;            // 7 riders per race, at least one of them a player
+const MAX_AI = 8;            // AI riders per ai message (CONTRACT 8.2); the host sends two for more
+const MAX_AI_INDEX = 15;     // ai rider ids 0..15
 const MAX_CONNS = 16;
 const PER_ADDR = 4;          // open WebSocket connections per remote address (loopback exempt)
 const CONNECTS_PER_10S = 10; // new WebSocket connections per remote address per 10 s (loopback exempt)
@@ -323,12 +324,12 @@ function showResults() {
   setTimer(RESULTS_HOLD_MS, () => {
     room.phase = 'lobby';
     room.course = null;
-    for (const p of room.players.values()) { p.ready = false; p.time = null; }
+    for (const p of room.players.values()) { p.ready = false; p.time = null; p.out = false; }
     broadcastLobby();
   });
 }
 
-const allFinished = () => [...room.players.values()].every((p) => p.time !== null);
+const allFinished = () => [...room.players.values()].every((p) => p.time !== null || p.out); // out: time ran out
 
 function leave(c) {
   const p = c.player;
@@ -357,7 +358,7 @@ const HANDLERS = new Map(Object.entries({
     if (room.players.size >= MAX_PLAYERS) return error(c, 'room full');
     const taken = new Set([...room.players.values()].map((p) => p.skin));
     const skin = SKINS.includes(m.skin) && !taken.has(m.skin) ? m.skin : SKINS.find((s) => !taken.has(s));
-    const p = { id: room.nextId++, name: cleanName(m.name), skin, ready: false, time: null, c };
+    const p = { id: room.nextId++, name: cleanName(m.name), skin, ready: false, time: null, out: false, c };
     room.players.set(p.id, p);
     c.player = p;
     if (!room.hostId) room.hostId = p.id;
@@ -391,7 +392,7 @@ const HANDLERS = new Map(Object.entries({
     room.raceMaxMs = RACE_MAX_MS >= 0 ? RACE_MAX_MS : longestMs(course);
     room.phase = 'countdown';
     room.course = m.course;
-    for (const q of room.players.values()) q.time = null;
+    for (const q of room.players.values()) { q.time = null; q.out = false; }
     broadcast({ t: 'countdown', course: room.course, seed: crypto.randomInt(1, 2 ** 31 - 1), start_in_ms: COUNTDOWN_MS });
     broadcastLobby();
     setTimer(COUNTDOWN_MS, () => {
@@ -415,14 +416,19 @@ const HANDLERS = new Map(Object.entries({
     const riders = [];
     for (const r of m.riders) {
       const f = isObj(r) && riderFields(r);
-      if (!f || !Number.isInteger(r.i) || r.i < 0 || r.i > 6 || !SKINS.includes(r.skin)) return false;
+      if (!f || !Number.isInteger(r.i) || r.i < 0 || r.i > MAX_AI_INDEX || !SKINS.includes(r.skin)) return false;
       riders.push({ i: r.i, skin: r.skin, ...f });
     }
     broadcast({ t: 'ai', riders }, p);
     return true;
   },
   finish(c, m, p) {
-    if (!p || room.phase !== 'race' || p.time !== null) return true;
+    if (!p || room.phase !== 'race' || p.time !== null || p.out) return true;
+    if (m.time === null) { // time ran out: done without a time, listed with the non-finishers
+      p.out = true;
+      if (allFinished()) showResults();
+      return true;
+    }
     if (!inRange(m.time, 0, 3600)) return false;
     // The server's clock ranks the race; the client's own time is only a claim.
     const ms = Date.now() - room.raceStart;

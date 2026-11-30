@@ -680,7 +680,22 @@ class TestRace(ServerTest):
         a.send({"t": "ai", "riders": [dict(r, junk=1) for r in riders]})
         self.assertEqual(b.recv("ai"), {"t": "ai", "riders": riders})
         for bad in ([dict(riders[0], z=-5)], [dict(riders[0], skin="evil")], "x", None,
-                    [riders[0]] * 7, [dict(riders[0], i=-1)], [5]):
+                    [riders[0]] * 9, [dict(riders[0], i=-1)], [5]):
+            a.send({"t": "ai", "riders": bad})
+        self.assertEqual([m for m in b.drain() if m["t"] == "ai"], [])
+
+    def test_ai_up_to_16_riders_8_per_message(self):
+        """CONTRACT 8.2: ai `i` 0..15, at most 8 riders per message."""
+        a, b = self.join("A"), self.join("B")
+        self.to_race(a, b)
+        r = {"skin": "r1", "z": 12345.67, "x": -2.53, "v": 71.2, "lean": -3}
+        first = [dict(r, i=i) for i in range(8)]
+        second = [dict(r, i=i) for i in range(8, 16)]
+        a.send({"t": "ai", "riders": first})
+        a.send({"t": "ai", "riders": second})
+        self.assertEqual(b.recv("ai")["riders"], first)
+        self.assertEqual(b.recv("ai")["riders"], second)
+        for bad in ([dict(r, i=i) for i in range(9)], [dict(r, i=16)], [dict(r, i=1.5)]):
             a.send({"t": "ai", "riders": bad})
         self.assertEqual([m for m in b.drain() if m["t"] == "ai"], [])
 
@@ -876,6 +891,40 @@ class TestRaceMax(ServerTest):
         res = a.recv("results", timeout=3)
         self.assertEqual(res["order"], [{"id": a.id, "name": "A", "time": None}])
         self.assertEqual(a.recv("lobby", timeout=3)["phase"], "results")
+
+
+class TestTimeUp(ServerTest):
+    """Play-test D3: {"t":"finish","time":null} = time ran out; when everyone is done the results come at once."""
+    env = {"TC_MIN_RACE_MS": "60000", "TC_RESULTS_HOLD_MS": "300"}
+
+    def test_time_up_for_all_ends_race(self):
+        a, b = self.join("A"), self.join("B")
+        self.to_race(a, b)
+        a.send({"t": "finish", "time": None})  # accepted before the fastest possible finish: it is not a finish
+        a.send({"t": "finish", "time": None})  # repeat ignored
+        self.assertEqual([m for m in b.drain(0.3) if m["t"] == "results"], [])
+        b.send({"t": "finish", "time": None})
+        res = a.recv("results", timeout=1)
+        self.assertEqual(res["order"], [{"id": a.id, "name": "A", "time": None}, {"id": b.id, "name": "B", "time": None}])
+        self.assertEqual(a.recv("lobby")["phase"], "results")
+        back = a.recv("lobby", timeout=3)
+        self.assertEqual(back["phase"], "lobby")
+        # the flag is cleared for the next race: one time-up alone does not end it
+        self.to_race(a, b)
+        a.send({"t": "finish", "time": None})
+        self.assertEqual([m for m in b.drain(0.3) if m["t"] == "results"], [])
+
+
+class TestTimeUpWithFinisher(ServerTest):
+    env = {"TC_MIN_RACE_MS": "0", "TC_RESULTS_HOLD_MS": "300"}
+
+    def test_finisher_then_time_up(self):
+        a, b = self.join("A"), self.join("B")
+        self.to_race(a, b)
+        b.send({"t": "finish", "time": None})
+        a.send({"t": "finish", "time": 50})
+        order = a.recv("results", timeout=1)["order"]
+        self.assertEqual([(r["id"], r["time"] is None) for r in order], [(a.id, False), (b.id, True)])
 
 
 class TestServedDirs(ServerTest):

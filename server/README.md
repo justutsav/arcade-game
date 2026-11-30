@@ -29,14 +29,52 @@ Stop it with Ctrl+C.
 3. If the page does not load, the host's firewall may block the port: allow incoming TCP on that port for the
    local network only (for example `sudo ufw allow from 192.168.1.0/24 to any port 8080 proto tcp`).
 
-Up to 7 players per race; AI riders fill the rest. The first player in the room is the host: they pick the course
-and start the countdown. If the host leaves, the player who has been in the room longest becomes host. A host
+The host plays too: open the same address on the host's own machine (or `http://127.0.0.1:8080/`).
+
+## Playing
+
+1. **Lobby.** Type your name (1 to 12 letters, digits, spaces, `-` or `_`; the page refuses other characters),
+   pick a rider and press **Join**. Riders someone else already has are greyed out and marked "taken". If someone
+   took your rider just before you joined, you get a free one and the page tells you which. You can still change
+   rider in the lobby.
+   Press **Ready** when you are set. The lobby lists everyone; the host is marked `[host]`.
+   Everything in the lobby works with Tab, Enter and Space as well as the mouse.
+2. **Start.** The first player in the room is the host: they pick the course and press **Start race**.
+   Every screen shows the same 3-2-1 countdown, so everyone starts together, side by side.
+3. **Race.** Each person rides their own bike in their own chase view; the other players appear on the road
+   with their name above them (only when they are near, and never two names on top of each other). Computer riders are the traffic, the same for everyone (the host's browser drives
+   them). Touching another rider, person or computer, costs you speed, as in single-player.
+4. **Finish.** Cross the goal and keep rolling until the results table appears (position, name, time).
+   If your timer runs out you do not finish: you wait for the others and are listed last, with `-` for the place.
+   When everybody has finished or run out of time, the results come at once. The results stay up for 10 s, then
+   everyone is back in the lobby for the next race.
+
+Keys in the race: arrows or WASD to steer, accelerate and brake, Shift or Space to boost. Pause (P) is off in LAN
+play. Keep the game tab in front: a browser slows down hidden tabs, and your bike would stop sending (the
+others then see it stand still where it was last seen, after 0.5 s without news).
+
+**Joining late.** If a race is already running, the page says so and joins the lobby by itself when it ends.
+
+**Room full.** At most 7 players. The page says the room is full; press **Retry** later (also when you waited
+through a race and the room filled up in the meantime).
+
+**Someone leaves.** A player who closes the tab or loses Wi-Fi disappears from everyone's road. If the host
+leaves, the player who has been in the room longest becomes host and their browser takes over the computer
+riders from where they were; the race goes on. This works during the countdown too: every browser builds the
+same computer riders from the race seed. If your own connection drops, the page says "Connection lost":
+press **Retry** to rejoin (you wait in the lobby until the current race ends).
+
+How it works, in brief: up to 7 players per race; the course's computer riders (10 to 14) fill the road.
+If the host leaves, the player who has been in the room longest becomes host. A host
 whose laptop sleeps or loses Wi-Fi counts as gone after 30 s of silence (browsers answer the server's pings every
-10 s, so an open tab is never dropped).
+10 s, so an open tab is never dropped). Each browser sends its own bike 20 times per second; the host also sends
+the computer riders 10 times per second (about 13 KB/s received per guest in a 3-player race, measured by
+`server/test_lan_play.py`).
 
 Race times are measured by the server from the end of the countdown, not taken from the browsers. A finish
 faster than the course length at 120 m/s (about 52 s on the current courses) is refused. A race that nobody
-finishes ends at the course time limit plus every checkpoint bonus plus 60 s (at most 3600 s).
+finishes ends as soon as every player's timer has run out (each browser then sends a finish without a time);
+as a safety net, it ends at the course time limit plus every checkpoint bonus plus 60 s (at most 3600 s).
 
 ## Security limits
 
@@ -74,7 +112,23 @@ python3 server/test_server.py
 Starts a server per test on a free port and stops it afterwards. Covers HTTP (redirect, files, traversal tricks,
 the `wip-spike` symlink, dot-files, methods), the WebSocket handshake and framing (origin, size, masking, binary,
 fragments, reserved bits and opcodes, the close handshake, flood, idle and per-device limits) and the room protocol (join, skins, room full, host migration, start, countdown,
-state/ai relay, range checks, finish, results and the 20 s rule), plus one real-browser test with Playwright.
+state/ai relay, range checks, finish, time up, results and the 20 s rule), plus one real-browser test with Playwright.
+
+```sh
+python3 server/test_lan_play.py
+```
+
+The whole game over the network, about 2 to 3 minutes: three headless browser pages join, pick riders and race a full
+course with the computer riding each bike (`autoplay=1`), plus a late joiner, a guest leaving and the host leaving
+mid-race. It checks the lobby lists, that remote riders stay within 5 m and computer riders within 8 m of their
+true positions, the same results order everywhere, the return to the lobby and that no page logs an error, and
+prints the measured errors and the messages and bytes per second of each page.
+
+Before that, two pages talk to a fake server inside the page (about 30 s) and check the play-test fixes: names
+with other characters refused, told when the rider was taken, Ready and Start visible with 7 players in a 640x480
+window, AI kept when the host leaves during the countdown, a silent rider stops after 0.5 s, name tags near only
+and not overlapping, time up sends a finish without a time, `-` for non-finishers, Retry after "room full".
+`python3 server/test_lan_play.py --fake-only` runs only these.
 
 Some tests connect from this machine's LAN address (taken from the banner) to check the per-device limits; they
 are skipped when there is none. One test briefly creates `Server/`, `SERVER/`, `server./` and `server /` folders in

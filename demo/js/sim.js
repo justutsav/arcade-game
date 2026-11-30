@@ -18,6 +18,7 @@
   const HOLD_FRACTION = 0.95;    // full lean beats the drift of the hardest curve at max speed by 1/0.95
   const LANE_X = 2.5;            // AI and autopilot lane centres, metres from the road centre
   const SPACING = 80;            // AI start spacing, metres (guessed): an overtake every few seconds
+  const AP_ON = 0.45, AP_OFF = 0.3, AP_MIN_TICKS = 10;  // autopilot: full lean from this need, release below, min hold
   const RECYCLE_BEHIND = 150;    // an AI rider this far behind the local rider re-enters 250 m + up to SPACING x count ahead
 
   // Seeded generator (mulberry32). State lives in the game object so a run can be repeated exactly.
@@ -106,10 +107,11 @@
   }
 
   // Lean step that holds a line on this segment while moving sideways at vx (m/s): same physics as the local rider.
-  function leanFor(g, v, seg, vx) {
+  // Hysteresis: keep the current step until the need is more than 0.35 step past a rounding boundary (no flicker).
+  function leanFor(g, v, seg, vx, cur) {
     if (v < 1) return 0;
-    const need = (g.driftK * v * v * seg.curve / g.road.segment_m + vx) / (STEER_K * v);
-    return clamp(Math.round(need * g.N), -g.N, g.N);
+    const need = (g.driftK * v * v * seg.curve / g.road.segment_m + vx) / (STEER_K * v) * g.N;
+    return Math.abs(need - cur) > 0.85 ? clamp(Math.round(need), -g.N, g.N) : cur;
   }
 
   // Local rider physics. c = { steer -1..1, throttle, brake, boost }.
@@ -207,7 +209,7 @@
     const vxMax = r.style === 'weaver' ? 3 : 2;
     const vx = clamp((r.laneX - r.x) * 1.5, -vxMax, vxMax);
     r.x += vx * DT;
-    leanTowards(g, r, leanFor(g, r.v, seg, vx));
+    leanTowards(g, r, leanFor(g, r.v, seg, vx, r.lean));
     r.z = Math.min(r.z + r.v * DT, g.course.endZ);
   }
 
@@ -240,10 +242,16 @@
     if (r.brakeT > 0) r.brakeT--;
     else if (maxCurve > 0.3 && r.v > 265 * KMH && rand(g) < 0.03) r.brakeT = 12 + Math.floor(rand(g) * 18);
     else if (stuck) r.brakeT = 4;
-    const vxMax = Math.min(3, 0.04 * r.v);  // no full lean at walking pace
+    const vxMax = r.v < 100 * KMH ? 0.03 * r.v : 99;  // no full lean at walking pace (need stays below AP_ON)
     const vx = clamp((r.laneX - r.x) * 1.2, -vxMax, vxMax);
     const need = r.v < 1 ? 0 : (g.driftK * r.v * r.v * seg.curve / g.road.segment_m + vx) / (STEER_K * r.v);
-    return { steer: clamp(need, -1, 1), throttle: r.brakeT === 0, brake: r.brakeT > 0, boost: straight };
+    // Digital steering like a keyboard player: full lean or upright, with hysteresis and a minimum time per state.
+    r.apT = (r.apT || 0) + 1;
+    const s = r.ap || 0;
+    let ns = s;
+    if (s === 0 ? Math.abs(need) >= AP_ON : s * need < AP_OFF) ns = Math.abs(need) >= AP_ON ? Math.sign(need) : 0;
+    if (ns !== s && r.apT >= AP_MIN_TICKS) { r.ap = ns; r.apT = 0; }
+    return { steer: r.ap || 0, throttle: r.brakeT === 0, brake: r.brakeT > 0, boost: straight };
   }
 
   function rideAll(g, control) {
@@ -263,7 +271,7 @@
     loadCourse(g, index);
     g.timer = g.course.track.time_limit_s;
     g.raceT = 0;
-    g.card = { text: `STAGE ${index + 1}  ${g.course.track.name.toUpperCase()}`, t: 150 };
+    g.card = { text: `COURSE ${index + 1}  ${g.course.track.name.toUpperCase()}`, t: 150 };
     setMode(g, 'countdown');
   }
 
@@ -278,7 +286,8 @@
     switch (g.mode) {
       case 'title':
         if (inp.course != null && g.data.tracks[inp.course]) loadCourse(g, inp.course);
-        if (inp.enter || (g.autoplay && g.modeT > 150)) { g.score = 0; g.done = false; startCourse(g, g.courseIndex); break; }
+        // LAN play (g.lan, set by net.js): the server starts races, never Enter or the attract timer
+        if (!g.lan && (inp.enter || (g.autoplay && g.modeT > 150))) { g.score = 0; g.done = false; startCourse(g, g.courseIndex); break; }
         rideAll(g, control);
         if (L.z > g.course.goalZ - 200) loadCourse(g, g.courseIndex);  // attract loops the course
         break;
@@ -316,7 +325,7 @@
       case 'goal':
       case 'timeup':
         rideAll(g, g.mode === 'goal' ? control : { steer: control.steer, throttle: false, brake: false, boost: false });
-        if (g.modeT >= 150) setMode(g, 'results');
+        if (g.modeT >= 150 && !g.lan) setMode(g, 'results');  // LAN: keep riding until the server's results
         break;
       case 'results':
         if (g.modeT >= 210 || (inp.enter && g.modeT > 30)) {
@@ -338,7 +347,7 @@
       riders: g.riders.map(r => ({ skin: r.skin, kind: r.kind, z: r.z, x: r.x, v: r.v, lean: r.lean, brake: r.brake })) };
   }
 
-  const Sim = { create, step, takeOver, snapshot, segAt, DT };
+  const Sim = { create, step, takeOver, snapshot, segAt, loadCourse, startCourse, DT };
   if (typeof module !== 'undefined' && module.exports) module.exports = Sim;
   else root.Sim = Sim;
 })(typeof window !== 'undefined' ? window : globalThis);

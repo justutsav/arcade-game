@@ -14,7 +14,15 @@ row under the tyre, from render_info.json):
 - x_in: (pixel centre x - ax) toward the inside of the turn (screen right for R frames and C0);
   up: ay - pixel row.
 - tail light: centroid of the tail-light part pixels (part-id pass). Size: their bounding box.
-- helmet: centroid of the opaque pixels in the top 8 rows of the sprite.
+- helmet: centroid of the opaque pixels in the top 8 rows of the sprite (the poses.json definition).
+  helmet_part: the same over the top 8 rows of the helmet part's own pixels (part-id pass), against the
+  same target. Both are gated; they differ only when something else (the leaned bike's screen or the
+  outside hand) stands higher than the helmet.
+- tail_sweep (lean frames): tail_light_x_in - contact_shift_px (poses.json), i.e. the tail light's x when the
+  game draws the frame with its contact shift, against the upright frame's tail_light_x_in; tolerance 4 px.
+- holes (owner's points 9, 11, 13): transparent regions not connected to the canvas edge (4-neighbour). Steps 0-1
+  must have none; steps 2-3 exactly one, the road strip between the inside leg and the bike: leg_gap_px = its
+  widest row run (transparent pixels, after the outline), at least LEG_GAP_MIN_PX; leg_gap_rows = its height.
 - upright bands (rows counted from the top opaque row): helmet ends on the last row with helmet
   pixels; torso and arms end on the last row with torso / hump / pelvis / arm pixels; the tyre
   band starts on the first row with rear-tyre pixels. Widths: helmet, torso ("elbows"), tail
@@ -38,6 +46,34 @@ import pixelize as px  # noqa: E402
 
 TORSO_PARTS = ("torso", "hump", "pelvis", "shoulder", "upper_arm", "elbow", "forearm", "glove")
 TAIL_PARTS = ("tail_unit", "tail_horn", "tail_hump", "tail_fin")
+SWEEP_TOL_PX = 4  # lean sweep: tail light x minus the contact shift, against the upright frame (lead's brief)
+LEG_GAP_MIN_PX = 2  # owner's point 11: the road strip between the inside leg and the bike at steps 2-3
+
+
+def holes(a):
+    """Transparent 4-connected regions that do not touch the canvas edge: [(n_px, widest row run, rows)]."""
+    from collections import deque
+    free = a[..., 3] == 0
+    seen = np.zeros_like(free)
+    h, w = free.shape
+    out = []
+    for y0, x0 in zip(*np.nonzero(free)):
+        if seen[y0, x0]:
+            continue
+        q, region, edge = deque([(y0, x0)]), [], False
+        seen[y0, x0] = True
+        while q:
+            y, x = q.popleft()
+            region.append((y, x))
+            edge |= y in (0, h - 1) or x in (0, w - 1)
+            for v, u in ((y + 1, x), (y - 1, x), (y, x + 1), (y, x - 1)):
+                if 0 <= v < h and 0 <= u < w and free[v, u] and not seen[v, u]:
+                    seen[v, u] = True
+                    q.append((v, u))
+        if not edge:
+            ys = np.array([p[0] for p in region])
+            out.append((len(region), int(np.bincount(ys).max()), int(np.ptp(ys) + 1)))
+    return sorted(out, reverse=True)
 
 
 def _centroid(mask, ax, ay, side):
@@ -58,6 +94,10 @@ def frame_figures(a, ptype, anchor, side, upright):
     ys, xs = np.nonzero(mask)
     top = int(ys.min())
     f = {"box_w": int(xs.max() - xs.min() + 1), "box_h": int(ys.max() - top + 1)}
+    hs = holes(a)
+    f["holes"] = len(hs)
+    if hs:
+        f["leg_gap_px"], f["leg_gap_rows"] = hs[0][1], hs[0][2]
     tl = ptype == "tail_light"
     if tl.any():
         f["tail_light_x_in"], f["tail_light_up"] = _centroid(tl, ax, ay, side)
@@ -66,6 +106,11 @@ def frame_figures(a, ptype, anchor, side, upright):
     top8 = np.zeros_like(mask)
     top8[top:top + 8] = mask[top:top + 8]
     f["helmet_x_in"], f["helmet_up"] = _centroid(top8, ax, ay, side)
+    hm = ptype == "helmet"
+    if hm.any():  # the helmet part itself: the same target when the top 8 rows are not the helmet (deep lean)
+        hys = np.nonzero(hm.any(1))[0]
+        top8h = hm & (np.arange(hm.shape[0])[:, None] < hys.min() + 8)
+        f["helmet_part_x_in"], f["helmet_part_up"] = _centroid(top8h, ax, ay, side)
     if upright:
         def last_row(parts):
             r = np.nonzero(np.isin(ptype, parts).any(1))[0]
@@ -97,6 +142,7 @@ def targets(poses):
         out[(i, "box_h")] = (s["bbox_h"], tol)
         out[(i, "tail_light_x_in")], out[(i, "tail_light_up")] = (s["tail_light"][0], 3), (s["tail_light"][1], 3)
         out[(i, "helmet_x_in")], out[(i, "helmet_up")] = (s["helmet"][0], 3), (s["helmet"][1], 3)
+        out[(i, "helmet_part_x_in")], out[(i, "helmet_part_up")] = (s["helmet"][0], 3), (s["helmet"][1], 3)
     bands = {b["part"]: b for b in t["upright_bands_rows_from_top"]}
     out[(0, "band_helmet_end")] = (bands["helmet"]["rows"][1], tol)
     out[(0, "band_torso_end")] = (bands["torso and arms"]["rows"][1], tol)
@@ -131,6 +177,33 @@ def gate(figs, poses, waivers):
             if status == "FAIL":
                 failed.append(label)
             rows.append((label, ours, target, diff, tol, status))
+    # silhouette openings (owner's points 9, 11, 13): none at steps 0-1; at steps 2-3 exactly the leg gap
+    for n in sorted(figs):
+        step = int(n[-1])
+        want = 1 if step >= 2 else 0
+        f = figs[n]
+        label = f"{n[5:]} holes"
+        ok = f.get("holes") == want and (not want or f.get("leg_gap_px", 0) >= LEG_GAP_MIN_PX)
+        shown = f.get("holes") if not want else f"{f.get('holes')}:{f.get('leg_gap_px', 0)}px"
+        status = "ok" if ok else ("WAIVED" if label in waivers else "FAIL")
+        if status == "FAIL":
+            failed.append(label)
+        rows.append((label, shown, f"{want}" + (f":>={LEG_GAP_MIN_PX}px" if want else ""), None, 0, status))
+    # lean sweep (owner's point 9): drawn with its contact shift (CONTRACT 3.1), the tail light of every
+    # lean frame stays on the upright frame's vertical line within SWEEP_TOL_PX
+    shifts = poses["targets"]["steps"]
+    base = figs.get("lean_C0", {}).get("tail_light_x_in")
+    for n in sorted(figs):
+        step = int(n[-1])
+        if step == 0 or base is None or "tail_light_x_in" not in figs[n]:
+            continue
+        label = f"{n[5:]} tail_sweep"
+        ours = round(figs[n]["tail_light_x_in"] - shifts[step]["contact_shift_px"], 2)
+        diff = round(ours - base, 2)
+        status = "ok" if abs(diff) <= SWEEP_TOL_PX else ("WAIVED" if label in waivers else "FAIL")
+        if status == "FAIL":
+            failed.append(label)
+        rows.append((label, ours, base, diff, SWEEP_TOL_PX, status))
     return rows, failed
 
 
@@ -162,6 +235,8 @@ def measure_skin(work, skin="player"):
     figs = {}
     for fr in info["skins"][skin]["frames"]:
         n = fr["name"]
+        if "#" in n:  # side views have no targets
+            continue
         a = np.asarray(Image.open(os.path.join(work, "frames", skin, "full", n + ".png")).convert("RGBA"))
         pt = part_type_map(work, info, skin, n)
         body = (a[..., 3] == 255) & ~(a[..., :3] == px.parse_hex_list(info["outline"])[0]).all(2)

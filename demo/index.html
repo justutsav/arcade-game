@@ -8,14 +8,63 @@
   html, body { margin: 0; height: 100%; background: #0c0a12; }
   body { display: flex; align-items: center; justify-content: center; }
   canvas { display: block; image-rendering: pixelated; }
+  /* LAN lobby (js/net.js); colours from design/palette.json hud */
+  #lan { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 16px;
+    font: 14px/1.4 ui-monospace, Menlo, Consolas, monospace; color: #f6f2e6; }
+  #lan[hidden], #lan [hidden] { display: none; }
+  #lan .panel { background: #1e1a2c; border: 2px solid #12a6b8; padding: 16px 20px; width: min(460px, 100%);
+    max-height: 100%; overflow: auto; box-sizing: border-box; }
+  #lan h1 { margin: 0 0 8px; font-size: 18px; color: #ff6a1a; text-transform: uppercase; letter-spacing: 2px; }
+  #lan h2 { margin: 12px 0 6px; font-size: 14px; color: #12a6b8; text-transform: uppercase; }
+  #lan button, #lan input, #lan select { font: inherit; color: #f6f2e6; background: #0c0a12; border: 1px solid #12a6b8;
+    padding: 4px 8px; margin: 2px 0; }
+  #lan button:focus-visible, #lan input:focus-visible, #lan select:focus-visible { outline: 2px solid #ff6a1a; }
+  #lan button:disabled { opacity: 0.45; }
+  #lan button[aria-pressed="true"] { background: #12a6b8; color: #0c0a12; }
+  #lan .skins { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+  #lan .skins button { text-align: left; }
+  #lan .sw { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border: 1px solid #14121c; }
+  #lan ul { list-style: none; margin: 0; padding: 0; }
+  #lan table { border-collapse: collapse; width: 100%; }
+  #lan td, #lan th { text-align: left; padding: 2px 6px; }
+  #lan .err { color: #ff3a4a; }
+  #lan .dim { color: #9aa4b0; }
+  #lan p { margin: 6px 0; }
 </style>
 </head>
 <body>
 <canvas id="screen" width="1280" height="896" aria-label="Tarmac Comet: arrows or WASD to ride, Shift or Space to boost, Enter to start"></canvas>
+<div id="lan" hidden>
+  <div class="panel" role="dialog" aria-label="LAN race lobby">
+    <h1>Tarmac Comet LAN</h1>
+    <p id="lan-status" role="status">Not connected</p>
+    <p class="dim">Friends open <b id="lan-addr"></b></p>
+    <div id="lan-lobby">
+      <p><label>Your name <input id="lan-name" maxlength="12" autocomplete="off" spellcheck="false"></label></p>
+      <h2>Rider</h2>
+      <div id="lan-skins" class="skins" role="group" aria-label="Rider"></div>
+      <p id="lan-joinrow"><button id="lan-join">Join</button></p>
+      <div id="lan-room" hidden>
+        <!-- Ready and Start above the list, so a full room needs no scrolling in a small window -->
+        <p><button id="lan-ready" aria-pressed="false">Ready</button>
+          <span id="lan-host" hidden><label>Course <select id="lan-course"></select></label> <button id="lan-start">Start race</button></span></p>
+        <p id="lan-wait" class="dim">The host picks the course and starts the race.</p>
+        <h2>Players</h2>
+        <ul id="lan-players"></ul>
+      </div>
+    </div>
+    <div id="lan-results" hidden>
+      <h2>Results</h2>
+      <table><thead><tr><th>#</th><th>Name</th><th>Time</th></tr></thead><tbody id="lan-order"></tbody></table>
+      <p class="dim">Back to the lobby in a moment.</p>
+    </div>
+  </div>
+</div>
 <script src="data.js"></script>
 <script src="js/track.js"></script>
 <script src="js/sim.js"></script>
 <script src="js/render.js"></script>
 <script src="js/main.js"></script>
+<script src="js/net.js"></script>
 </body>
 </html>

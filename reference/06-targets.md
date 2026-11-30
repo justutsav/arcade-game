@@ -42,10 +42,11 @@ Model: level pinhole camera, `row = horizon_y + f * (cam_h - height) / depth` (C
 | Hill range | ground top between rows 86 and 159 (flat: 128) | measured | note 02, A5 |
 | Near background layer | scrolls 1.33 x the far layer | measured (one curve) | note 02, A6 |
 | Top speed / boost | 280 / 324 km/h | sourced | note 02, C1 |
-| Acceleration | dv/dt = (320 - v) / 4.3 s, capped at 280 | modelled | fit to the lead's readout in section 1: 70 km/h per s at 5 km/h, 13 at 262 |
+| Acceleration | dv/dt = (324 - v) / 4.28 s, capped at 280 (0-280 km/h in 8.5 s) | modelled | least-squares fit to the lead's readout in section 1 (rms 0.36 km/h, demo critic 2026-12-01); was 320 / 4.3 s (rms 2.84 km/h, 8.87 s) |
 | Lean entry | steps held 2 then 3 frames (straight to full lean in 5 frames) | measured | note 03, section 3.4 |
 | Lean exit | steps held 3 then 2 frames | modelled | the reference shows two exit rhythms (6+3 and 3+2 frames); the faster one is used |
 | Off-road shake | sprite moves 1 px vertically, 2 frames on, 2 off | measured | note 03, section 4 |
+| Tyre tread | 2 patterns, each held 5 ticks at 280 km/h (`tread_phase_m` 6.5 m), slower at lower speed | measured (2 patterns, 4-6 frames each), modelled (tied to distance) | note 03, section 4 |
 
 Depth-scale uncertainty: with my own band count (26.6) every depth (band length, `player_z`, camera height, road
 width in metres) grows by 6.0 % (computed). Screen-space figures (rows, pixel sizes, the width law) do not change.
@@ -65,15 +66,35 @@ above the contact row. Mean of the left and right poses of note 03, section 3.3.
 
 All measured (note 03); the metre values are computed (px / 47.166). Tolerance for our frames: 2 px.
 
-Reading these as 3-D (computed by `targets.py`; modelled as a rigid point seen through the camera of section 2:
-tail light 0.87 m above the road and 0.3 m behind the contact, helmet centre 1.25 m up and 1.0 m ahead; mean of the
-angle from the sideways offset and the angle from the height):
+### 3a. The sprite is a flat view, not the road camera's perspective (corrected 2026-12-01)
 
-- The tail-light positions correspond to a **bike roll of about 21 / 29 / 34 degrees** (21.0 / 28.6 / 34.1).
-- The helmet positions correspond to a body lean of about 20 / 39 / 55 degrees (20.3 / 39.1 / 55.4): at steps 2 and 3 the rider is
-  further inside and lower than the bike (hang-off and crouch), at step 1 in line with it.
-- "Apparent axis" (23 / 35 / 43 degrees) is the on-screen angle of the contact-to-tail-light line. It is larger than
-  the roll because the camera looks down on the bike. It is a screen measure, not a roll setting.
+First reading (wrong, kept here as a warning): the sprite as seen by the road camera of section 2, 2.04 m up and
+3.30 m behind. That camera looks down on the bike by 32 degrees at the tyre and shrinks everything ahead of it. Sprites
+rendered that way had a small rider on a large rear tyre, hidden legs, and needed contorted poses to reach the targets.
+The owner saw it at once on the first rebuilt frames.
+
+The measured upright sprite fits an **orthographic view from behind, about 10 degrees above the horizontal, at
+47.17 px per metre** (all computed by `targets.py`, section "sprite camera"; real sizes from note 04):
+
+| Evidence | Measured | Flat view at 10 degrees gives |
+|---|---|---|
+| Shadow height | 16 rows | a bike about 2.05 m long: 2.05 x 47.17 x sin(elevation) = 16 at 9.5 degrees |
+| Sprite height | 71 rows | 70.4 rows with the helmet top at 1.34 m, 1.0 m ahead of the rear contact |
+| Rear tyre, visible | 30 rows | 29.5 rows for a 0.636 m tyre |
+| Tail light | 35.3 rows up | a light 0.81 m above the road, 0.3 m behind the contact |
+| Helmet centre | 66.1 rows up | 1.25 m above the road, 1.0 m ahead (note 04 gives 1.251 m) |
+| Widths without the 2 outline pixels | helmet 13, shoulders 24, elbows 31, knees 30, tail unit 21, tyre 12 px | 0.23, 0.47, 0.62, 0.59, 0.40, 0.21 m: real sizes, with no shrink for parts further ahead |
+
+So rider sprites are rendered with the flat sprite camera (`poses.json`, `sprite_camera`). The road keeps the
+perspective camera of section 2.
+
+Lean targets read through the flat view (computed, `targets.py`; rigid point, tail light 0.813 m up and 0.3 m behind
+the contact, helmet centre 1.247 m up and 1.0 m ahead; mean of the angle from the sideways offset and from the height):
+
+- **Bike roll about 23 / 32 / 39 degrees** (23.4 / 32.2 / 39.1) from the tail light.
+- Body lean about 15 / 31 / 43 degrees (14.7 / 30.8 / 43.1) from the helmet: at step 1 the rider stays more upright
+  than the bike, at step 2 in line with it, at step 3 a little further in and lower.
+- These agree with the on-screen "apparent axis" of 23 / 35 / 43 degrees, as they should in a flat view.
 - "Contact shift": on screen the seat stays near the centre and the tyre contact swings to the outside of the turn.
   The engine therefore draws each lean frame with its anchor moved outward by `contact_shift_m`.
 
