@@ -1,0 +1,42 @@
+{
+  "screen": { "w": 320, "h": 224, "scale": 4, "fps": 60 },
+  "camera": {
+    "f_px": 155.6,
+    "horizon_y": 125.9,
+    "cam_h_m": 2.037,
+    "player_z_m": 3.299,
+    "ppm": 47.166
+  },
+  "road": {
+    "half_width_m": 5.328,
+    "lanes": 2,
+    "segment_m": 0.9194,
+    "band_segments": 3,
+    "rumble_frac": 0.06,
+    "edge_line_frac": 0.017,
+    "edge_line_inset_frac": 0.015,
+    "centre_line_frac": 0.0105,
+    "draw_segments": 164,
+    "fog": 0,
+    "curve_max_deg_per_segment": 0.44,
+    "hill_horizon_rows": [86, 159],
+    "bg_near_scroll_ratio": 1.33
+  },
+  "player": {
+    "max_kmh": 280,
+    "boost_kmh": 324,
+    "accel_v_inf_kmh": 320,
+    "accel_tau_s": 4.3,
+    "lean_enter_hold_ticks": [2, 3],
+    "lean_exit_hold_ticks": [3, 2],
+    "offroad_shake_px": 1,
+    "offroad_shake_ticks": 2
+  },
+  "_notes": {
+    "source": "reference/06-targets.md explains every value; python3 reference/measure/targets.py --check re-derives the camera and road block",
+    "measured": ["camera.horizon_y", "road.lanes", "road.rumble_frac", "road.edge_line_frac", "road.edge_line_inset_frac", "road.centre_line_frac", "road.fog", "road.hill_horizon_rows", "road.bg_near_scroll_ratio", "player.lean_enter_hold_ticks", "player.offroad_shake_px", "player.offroad_shake_ticks"],
+    "sourced": ["screen", "player.max_kmh", "player.boost_kmh"],
+    "computed": ["camera.f_px", "camera.cam_h_m", "camera.player_z_m", "camera.ppm", "road.half_width_m", "road.segment_m", "road.draw_segments", "road.curve_max_deg_per_segment"],
+    "modelled": ["road.band_segments", "player.accel_v_inf_kmh", "player.accel_tau_s", "player.lean_exit_hold_ticks"]
+  }
+}

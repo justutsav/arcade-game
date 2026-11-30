@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tarmac Comet gallery</title>
+<style>
+  :root { --bg: #14121c; --panel: #1e1a2c; --text: #f6f2e6; --dim: #a9a3b8; --accent: #12a6b8; --warn: #ff6a1a; --line: #3a3550; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, sans-serif; }
+  a { color: var(--accent); }
+  header { position: sticky; top: 0; z-index: 5; background: var(--panel); border-bottom: 1px solid var(--line); padding: 8px 16px; }
+  header .row { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; }
+  header strong { margin-right: 8px; }
+  header label { color: var(--dim); font-size: 13px; display: inline-flex; gap: 6px; align-items: center; }
+  select, input { font: inherit; }
+  main { max-width: 1500px; margin: 0 auto; padding: 0 16px 80px; }
+  section { padding-top: 24px; scroll-margin-top: 90px; }
+  h2 { margin: 0 0 4px; font-size: 22px; border-bottom: 1px solid var(--line); padding-bottom: 6px; }
+  h3 { margin: 22px 0 6px; font-size: 17px; }
+  h4 { margin: 0 0 4px; font-size: 14px; }
+  .intro, .note, small { color: var(--dim); }
+  .note { font-style: italic; margin: 6px 0; }
+  .warn { color: var(--warn); }
+  canvas.pix, img.pix { image-rendering: pixelated; display: block; max-width: none; background: #2a2438; }
+  figure { margin: 0; }
+  figcaption { font-size: 12px; color: var(--dim); text-align: center; padding-top: 2px; }
+  .cells, .cards, .swatches, .flow { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-start; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 10px; }
+  .card p { margin: 4px 0 0; font-size: 13px; max-width: 360px; }
+  .group { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px; }
+  .sw { width: 128px; font-size: 12px; }
+  .sw i { display: block; height: 44px; border: 1px solid var(--line); border-radius: 3px; margin-bottom: 2px; }
+  table { border-collapse: collapse; font-size: 13px; }
+  th, td { border: 1px solid var(--line); padding: 3px 8px; text-align: left; vertical-align: middle; }
+  th { background: var(--panel); }
+  td.num { font-variant-numeric: tabular-nums; }
+  .ok { color: #5cc22a; } .bad { color: var(--warn); }
+  input[type=range] { width: 120px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="row">
+    <strong>Tarmac Comet gallery</strong>
+    <nav class="row" id="nav"></nav>
+  </div>
+  <div class="row" id="controls"></div>
+</header>
+<main id="main"></main>
+<script src="data.js"></script>
+<script src="js/track.js"></script>
+<script src="js/gallery-lib.js"></script>
+<script src="js/gallery.js"></script>
+</body>
+</html>

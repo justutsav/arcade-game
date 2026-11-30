@@ -1,0 +1,9 @@
+{
+ "image": "font8.png",
+ "cell": 8,
+ "cols": 16,
+ "first": 32,
+ "last": 95,
+ "name": "Comet Block",
+ "note": "white on transparent; glyph in the top-left 7 x 7 of each cell"
+}
