@@ -135,21 +135,30 @@
 
   // ---- riders -----------------------------------------------------------------------------------------------------
   V.leanOf = f => { const m = /^lean_([LR])(\d)$/.exec(f); return m ? (m[1] === 'L' ? -1 : 1) * +m[2] : 0; }; // + = right
-  // o: { skin, frame, brake, shadow, sx, sy, ppm, variant: '' | '@2' | '@4' | 'auto', shift: false }
+  // o: { skin, frame, brake, shadow, sx, sy, ppm, variant: '' | '@2' | '@4' | 'auto', shift: false, view: 0 | +-20 | +-40 (degrees),
+  //      tread: draw the pattern-B overlay }
   // Applies the contact shift (CONTRACT 3.1) and, for 'auto', the size rule of CONTRACT 3.2. ppm null = native size.
+  // A missing side view falls back to the plain frame, as the engine does.
   V.rider = function (ctx, o) {
     const ppm = o.ppm;
     let suffix = o.variant || '';
     if (suffix === 'auto') { const s = ppm / V.PPM; suffix = s <= 0.25 ? '@4' : s <= 0.5 ? '@2' : ''; }
-    let key = `${o.skin}/${o.frame}${suffix}`;
-    if (suffix && !V.find(key)) { suffix = ''; key = `${o.skin}/${o.frame}`; }
-    if (!suffix && o.brake && V.find(key + '_b')) key += '_b'; // no brake frames at small sizes
+    let fr = o.frame + (o.view ? '#y' + o.view : '');
+    if (o.view && !V.find(`${o.skin}/${fr}`)) fr = o.frame;
+    let key = `${o.skin}/${fr}${suffix}`;
+    if (suffix && !V.find(key)) { suffix = ''; key = `${o.skin}/${fr}`; }
+    if (!suffix && o.brake && V.find(key + '_b')) key += '_b'; // no brake frames at small sizes or in side views
     const lean = V.leanOf(o.frame);
     const shift = o.shift === false || ppm == null ? 0 : POSE.contact_shift_m[Math.abs(lean)] * ppm;
     const sx = o.sx - Math.sign(lean) * shift;
-    if (o.shadow !== false) V.draw(ctx, `fx/shadow_${o.frame}`, sx, o.sy, ppm);
-    return V.draw(ctx, key, sx, o.sy, ppm);
+    if (o.shadow !== false) V.draw(ctx, `fx/shadow_${fr}`, sx, o.sy, ppm);
+    const f = V.draw(ctx, key, sx, o.sy, ppm);
+    if (o.tread) V.draw(ctx, `fx/tread_${fr}${suffix}`, sx, o.sy, ppm);
+    return f;
   };
+  V.VIEWS = [-40, -20, 0, 20, 40];
+  // The tyre shows pattern B while floor(z / tread_phase_m) is odd (CONTRACT 3.1, road.json player.tread_phase_m).
+  V.treadB = z => (Math.floor(z / R.player.tread_phase_m) & 1) === 1;
 
   // Lean sweep with the timing of road.json: enter holds [2, 3] ticks, exit [3, 2]. Entries [frame, ticks].
   V.sweep = function () {
@@ -162,6 +171,62 @@
   V.frameAt = function (seq, tick) {
     let t = Math.floor(tick) % seq.reduce((a, s) => a + s[1], 0);
     for (const [f, d] of seq) { if (t < d) return f; t -= d; }
+  };
+
+  // ---- crash sequences (CONTRACT 7 "Crash state", road.json "crash") ---------------------------------------------------
+  // A pure function of (kind, tick, impact speed) in a flat strip: x = metres along the road from the impact spot.
+  // This is the viewer's own layout, not the engine's camera. Positions are modelled from the block's rest distances:
+  // the player's spot moves with v(t) = v0 * (1 - t / stop_ticks) ^ stop_exponent (so its distance is a closed form),
+  // and each sprite comes to rest `ahead` metres past where that spot stops.
+  const C = R.crash, ease = (u, p) => 1 - Math.pow(1 - Math.min(1, Math.max(0, u)), p);
+  V.crashTotal = kind => C[kind].total_ticks;
+  V.crashAt = function (kind, t, v0 = 200 / 3.6) {
+    const c = C[kind], p = C.stop_exponent + 1, dStop = v0 * C.stop_ticks / 60 / p, xp = dStop * ease(t / C.stop_ticks, p);
+    const r = (n, x, h, side) => ({ role: 'rider', key: `crash_rider_${n}`, x, h: h || 0, side: side || 0 });
+    const b = (n, x, h, side) => ({ role: 'bike', key: `crash_bike_${n}`, x, h: h || 0, side: side || 0 });
+    if (kind === 'thrown') {
+      const air = c.airborne_ticks, move = (rest, ahead, peak) => {
+        const e = ease(t / rest, p);
+        return { x: (dStop + ahead) * e, h: t < air ? peak * 4 * (t / air) * (1 - t / air) : 0, side: c.sideways_m * (1 - e) };
+      };
+      const mr = move(c.rider_rest_tick, c.rider_ahead_m, c.rider_peak_m), mb = move(c.bike_rest_tick, c.bike_ahead_m, c.bike_peak_m);
+      const air3 = () => Math.min(3, Math.floor((t - 4) / ((air - 4) / 3)));
+      const rn = t <= 4 ? 1 : t < air ? 2 + air3() : t < air + 8 ? 5 : t < c.rider_rest_tick ? 6 + (t - air - 8 >= (c.rider_rest_tick - air - 8) / 2 ? 1 : 0) : 8;
+      const bn = t <= 4 ? 1 : t < air ? 2 + air3() : t < c.bike_rest_tick ? 5 : 6;
+      return { phase: t <= 1 ? 'impact' : t < air ? 'airborne' : t < c.bike_rest_tick ? 'tumble and slide' : 'at rest', sprites: [b(bn, mb.x, mb.h, mb.side), r(rn, mr.x, mr.h, mr.side)] };
+    }
+    const w = c.wobble_ticks, f = c.fall_ticks, s0 = w + f;
+    if (t <= w) return { phase: 'wobble', sprites: [{ role: 'both', frame: (Math.floor((t - 1) / 6) & 1) ? 'lean_R1' : 'lean_L1', x: xp, h: 0, side: 0 }] };
+    if (t <= s0 && t <= w + f / 2) return { phase: 'falling', sprites: [{ role: 'both', frame: 'lean_L3', x: xp, h: 0, side: 0 }] };
+    const u = (t - s0) / c.slide_ticks, rn = u >= 1 ? 8 : u <= 0 ? 6 : 6 + (u >= 0.5 ? 1 : 0);
+    return { phase: t <= s0 ? 'down' : u < 1 ? 'sliding apart' : 'at rest',
+      sprites: [b(u < 1 ? 5 : 6, xp + c.bike_ahead_m * ease(u, 2)), r(rn, xp + c.rider_ahead_m * ease(u, 2))] };
+  };
+  // Draw the strip (sky, ground, a road band) into box {x, y, w, h} of ctx at the art's native scale, camera on the
+  // midpoint of the two sprites. Returns { phase, missing: [keys not in the atlas] }.
+  V.crashStrip = function (ctx, themeId, skin, kind, t, box) {
+    const th = V.theme(themeId), st = V.crashAt(kind, t), bandLen = ROAD.band_segments * ROAD.segment_m;
+    const gy = Math.round(box.y + box.h * 0.74), hz = Math.round(box.y + box.h * 0.4), rh = 20, missing = [];
+    const camX = st.sprites.reduce((a, q) => a + q.x, 0) / st.sprites.length;
+    ctx.save(); ctx.beginPath(); ctx.rect(box.x, box.y, box.w, box.h); ctx.clip();
+    V.skyBands(th.sky, 8).forEach((c, i) => { ctx.fillStyle = c; ctx.fillRect(box.x, box.y + Math.round(i * (hz - box.y) / 8), box.w, Math.ceil((hz - box.y) / 8)); });
+    for (let i = 0; i < box.w; i++) {
+      const k = Math.floor((camX + (i - box.w / 2) / V.PPM) / bandLen) & 1, x = box.x + i;
+      ctx.fillStyle = k ? th.ground_dark : th.ground_light; ctx.fillRect(x, hz, 1, box.y + box.h - hz);
+      ctx.fillStyle = k ? th.rumble_dark : th.rumble_light; ctx.fillRect(x, gy - rh, 1, 2 * rh);
+      ctx.fillStyle = k ? th.road_dark : th.road_light; ctx.fillRect(x, gy - rh + 4, 1, 2 * rh - 8);
+      if (!k) { ctx.fillStyle = th.lane; ctx.fillRect(x, gy, 1, 1); }
+    }
+    const pre = st.sprites.slice().sort((a, q) => (a.role === 'rider') - (q.role === 'rider')); // rider on top of the bike
+    for (const q of pre) {
+      const sx = box.x + box.w / 2 + (q.x - camX) * V.PPM, sy = gy + q.side * 4; // shortcut: 4 px per metre of sideways drift, not to scale
+      const lift = q.h * V.PPM * 0.6; // shortcut: arcs drawn at 60 % of their height so they stay inside the box
+      if (q.role === 'both') { V.rider(ctx, { skin, frame: q.frame, sx, sy, ppm: V.PPM }); continue; }
+      if (!V.draw(ctx, 'fx/shadow_crash', sx, sy, V.PPM)) missing.push('fx/shadow_crash');
+      if (!V.draw(ctx, `${skin}/${q.key}`, sx, sy - lift, V.PPM)) missing.push(`${skin}/${q.key}`);
+    }
+    ctx.restore();
+    return { phase: st.phase, missing: [...new Set(missing)] };
   };
 
   // ---- sky, backgrounds, road --------------------------------------------------------------------------------------

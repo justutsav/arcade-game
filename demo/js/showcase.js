@@ -1,4 +1,4 @@
-// demo/showcase.html: a scripted sprite showcase (about 60 s) on the internal 320 x 224 canvas, shown at 4x.
+// demo/showcase.html: a scripted sprite showcase (about 85 s) on the internal 320 x 224 canvas, shown at 4x.
 // Every frame is a pure function of the tick number t, so capture (CONTRACT section 6) is deterministic:
 // with ?capture=1 only demo.step(n) moves time; otherwise a 60 Hz loop does. Click = pause, R = restart.
 (function () {
@@ -74,6 +74,33 @@
       });
       bar('DISTANT RIDERS', 'SMALLER ART FOR SMALLER SIZES');
     }],
+    [6, lt => { // one rider turning through the 5 side views (CONTRACT 3.1 "Side views")
+      const i = Math.floor(lt / 72), view = V.VIEWS[i];
+      V.scene(ctx, T[0].id, { dist: lt * MPS });
+      V.rider(ctx, { skin: 'player', frame: 'lean_C0', view, sx: W / 2, sy: V.PLAYER_ROW, ppm: V.PPM });
+      bar('SIDE VIEWS', view === 0 ? 'REAR VIEW, 0 DEGREES' : `${view} DEGREES: THE BIKE'S ${view > 0 ? 'LEFT' : 'RIGHT'} SIDE SHOWS`);
+    }],
+    [4, lt => { // upright rider, the tyre alternates every tread_phase_m metres; speed ramps 20 to 280 km/h
+      const n = 240, kmh = 20 + 260 * lt / n, z = (20 * lt + 130 * lt * lt / n) / 3.6 / 60, B = V.treadB(z);
+      V.scene(ctx, T[1].id, { dist: lt * MPS });
+      V.rider(ctx, { skin: 'player', frame: 'lean_C0', sx: W / 2, sy: V.PLAYER_ROW, ppm: V.PPM, tread: B });
+      ctx.imageSmoothingEnabled = false;
+      card(196, 44, 112, 112);
+      ctx.drawImage(canvas, W / 2 - 14, 196, 28, 28, 196, 44, 112, 112); // the rear tyre at 4x
+      V.text(ctx, '4X', 302, 146, { align: 'right' });
+      bar('TURNING TYRE', `${Math.round(kmh)} KM/H, PATTERN ${B ? 'B' : 'A'}, EVERY ${R.player.tread_phase_m} M`);
+    }],
+    ...[['RIDER', 'crash_rider_', R.crash.rider_poses], ['BIKE', 'crash_bike_', R.crash.bike_poses]].map(([who, prefix, n]) => [n * 36 / 60, lt => {
+      const i = Math.floor(lt / 36) + 1, key = `player/${prefix}${i}`, sx = W / 2, sy = 176;
+      V.scene(ctx, T[1].id, { dist: 0 });
+      V.draw(ctx, 'fx/shadow_crash', sx, sy, V.PPM);
+      if (!V.draw(ctx, key, sx, sy, V.PPM)) V.text(ctx, 'NOT BUILT YET', W / 2, 120, { align: 'center', color: P.hud.accent });
+      bar(`CRASH: ${who} POSE ${i} OF ${n}`, key.split('/')[1].toUpperCase());
+    }]),
+    [260 / 60, lt => { // thrown crash on a side-scrolling strip: phase lengths of road.json, pan back not shown
+      const t = lt + 1, r = V.crashStrip(ctx, T[2].id, 'player', 'thrown', t, { x: 0, y: 24, w: W, h: H - 24 });
+      bar('CRASH: THROWN', `${r.phase.toUpperCase()}, TICK ${t}` + (r.missing.length ? ', NOT BUILT YET' : ''));
+    }],
     ...T.map((th, k) => [4.5, lt => {
       const D = lt * 22 / 60, half = R.road.half_width_m, list = [];
       V.scene(ctx, th.id, { dist: D });
@@ -95,7 +122,7 @@
       V.scene(ctx, T[2].id, { dist: lt * MPS });
       card(8, 44, 304, 136);
       V.text(ctx, U(P.title), W / 2, 58, { align: 'center', scale: 3 });
-      [`${V.skins.length} RIDERS`, `${POSE.frames.length} LEAN FRAMES EACH`, `${T.length} ROADS`].forEach((s, i) => V.text(ctx, s, W / 2, 104 + i * 14, { align: 'center' }));
+      [`${V.skins.length} RIDERS`, `${POSE.frames.length} LEAN FRAMES, ${V.VIEWS.length} VIEWS`, 'TURNING TYRE, CRASH', `${T.length} ROADS`].forEach((s, i) => V.text(ctx, s, W / 2, 96 + i * 12, { align: 'center' }));
       V.text(ctx, 'THANKS FOR WATCHING', W / 2, 156, { align: 'center', color: P.hud.accent });
     }],
   ].map(([s, fn]) => ({ n: sec(s), fn }));

@@ -84,6 +84,15 @@ Curves use the standard pseudo-3-D accumulation: walking forward from the camera
   `fx/tread_lean_R2#y20@2`), same canvas and anchor, shared by all skins. The engine draws the overlay over the
   rider frame while `floor(z / tread_phase_m)` is odd (`road.json`, 6.5 m: each pattern holds 5 ticks at 280 km/h,
   longer when slower, and the tyre stands still when the bike does).
+- Crash frames (owner's request; structure and timing from `reference/08-crash.md`): rider and bike come apart
+  and are drawn as two sprites. Per skin: the rider alone `<skin>/crash_rider_1` .. `crash_rider_8` and the bike
+  alone `<skin>/crash_bike_1` .. `crash_bike_6`, each also at `@2` and `@4`; no side views. Rider: 1 thrown up off
+  the seat, 2-4 three steps of a turn in the air, 5 landing low, 6-7 two steps of a roll on the road, 8 lying still
+  face down and spread (about 1.37 x 0.66 m, 65 x 31 px). Bike: 1 tipping over with the front wheel up, 2-4 three
+  steps of a flip in the air, 5 on its side and sliding with the wheels towards the camera, 6 lying on its side at
+  rest. Anchor of a crash frame: bottom row, centre column of its box (the engine lifts airborne sprites).
+  `fx/shadow_crash`: a flat oval ground shadow, about 64 x 9 px, drawn on the road under each flying or tumbling
+  sprite.
 - Contact shift: a leaning bike is drawn with its anchor moved to the OUTSIDE of the turn by
   `contact_shift_m[|lean|]` from `poses.json` (scaled with depth like everything else), so the seat stays on the
   rider's line and the tyre swings out: `anchor_x = rider_x - sign(lean) * shift`, lean + = right.
@@ -211,6 +220,25 @@ With `capture=1` in the URL the page must not start its own animation loop or ti
   `kind` = `local` (this keyboard), `ai`, or `remote` (state arrives over the network); `z` = metres along the course,
   `x` = metres from the road centre, `v` = m/s, `lean` = signed lean step (-N..N), `brake` = bool.
 - Drawing a rider uses only those fields, so AI and remote riders share the drawing code.
+- Crash state: `crash` = 0 while riding, otherwise the ticks since the impact, counting the impact tick as 1;
+  `crash_kind` = `thrown` or `slide`.
+  The whole sequence is a pure function of (`crash_kind`, `crash`, the speed at impact) with the numbers of the
+  `crash` block in `road.json`, so every browser draws the same thing from those fields:
+  - Triggers: a solid roadside object at `thrown_min_kmh` or more = thrown; at `slide_min_kmh` up to that = slide;
+    running into another rider with a closing speed of `ram_closing_kmh` or more = slide; anything lighter keeps the
+    old slow-down and push.
+  - Speed after impact: `v(t) = v0 * (1 - t / stop_ticks) ^ stop_exponent` (0 after 78 ticks); the camera keeps
+    moving along the road with it; steering, throttle and boost are ignored; the timer runs on; the score is frozen.
+  - Thrown: rider and bike leave at the impact speed, fly for `airborne_ticks`, land, tumble and slide to rest
+    `rider_ahead_m` / `bike_ahead_m` ahead of the player's spot (beyond where the camera stops, so they stay in
+    view at every impact speed) by `rider_rest_tick` / `bike_rest_tick`, drifting `sideways_m` towards the road centre; frames: rider 1, then 2-4 in the air, 5 on landing, 6-7 while rolling,
+    8 at rest; bike 1, 2-4, 5, 6 likewise; `fx/shadow_crash` under each.
+  - Slide: `wobble_ticks` of wobble on the bike (alternate the first lean frames left and right, 6 ticks each side) and
+    `fall_ticks` going down (full lean, then bike 5 and rider 6), both at the player's spot; then `slide_ticks` sliding
+    apart to `rider_ahead_m` / `bike_ahead_m` ahead of that spot (bike 5; rider 6-7), then at rest (bike 6, rider 8).
+  - Return: during the last `return_ticks` the view slides sideways back to the road centre; at `total_ticks` the
+    rider is upright at the road centre at 0 km/h with control at once.
+  - A crashed rider cannot be hit. AI riders do not crash.
 - `?rider=<skin id>` chooses the local rider's skin (default `player`).
 
 ## 8. LAN play (milestone 2, after single-player works)
@@ -247,7 +275,7 @@ Client to server:
 | `{"t":"skin","skin":"r3"}` | change skin while in the lobby (a skin can be held by one player only) |
 | `{"t":"ready","ready":true}` | ready flag in the lobby |
 | `{"t":"start","course":"<course id>"}` | host only: start the countdown |
-| `{"t":"state","z":0,"x":0,"v":0,"lean":0,"brake":0}` | own rider, about 20 per second during a race |
+| `{"t":"state","z":0,"x":0,"v":0,"lean":0,"brake":0}` | own rider, about 20 per second during a race; while crashing also `"crash": <ticks since impact, 1..600>`, `"ck": 0` (thrown) or `1` (slide) and `"cv": <speed at impact, m/s>`; relayed unchanged in range |
 | `{"t":"ai","riders":[{"i":0,"skin":"r2","z":0,"x":0,"v":0,"lean":0}]}` | host only: the AI riders, 10-20 per second; `i` 0..15, at most 8 riders per message (send two messages for more) |
 | `{"t":"finish","time":83.25}` | crossed the goal; the server ranks by its own clock (time since the countdown ended) and only range-checks `time`; a finish earlier than the course length at 120 m/s is refused. `"time": null` means the player's time ran out: not ranked, but counted as done |
 

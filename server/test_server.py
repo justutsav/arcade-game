@@ -670,6 +670,24 @@ class TestRace(ServerTest):
         got = [m for m in a.drain(0.6) if m["t"] == "state"]
         self.assertEqual(got, [dict(VALID, z=777, id=b.id)])
 
+    def test_state_crash_fields(self):
+        a, b = self.join("A"), self.join("B")
+        self.to_race(a, b)
+        crash = dict(VALID, crash=12, ck=0, cv=64.2)
+        b.send(crash)
+        self.assertEqual(a.recv("state"), dict(crash, id=b.id))  # relayed unchanged
+        bad = [dict(VALID, crash=0, ck=0, cv=60), dict(VALID, crash=601, ck=0, cv=60), dict(VALID, crash=1.5, ck=0, cv=60),
+               dict(VALID, crash="3", ck=0, cv=60), dict(VALID, crash=True, ck=0, cv=60), dict(VALID, crash=3, ck=2, cv=60),
+               dict(VALID, crash=3, ck=0.5, cv=60), dict(VALID, crash=3, ck=None, cv=60), dict(VALID, crash=3, ck=0, cv=-1),
+               dict(VALID, crash=3, ck=0, cv=120.5), dict(VALID, crash=3, ck=0, cv="60"), dict(VALID, crash=3, ck=1),
+               dict(VALID, crash=3, cv=60), dict(VALID, ck=0, cv=60), dict(VALID, cv=60), dict(VALID, crash=None, ck=0, cv=60)]
+        for m in bad:
+            b.send(m)
+        b.send_text('{"t":"state","z":0,"x":0,"v":0,"lean":0,"brake":0,"crash":3,"ck":1,"cv":1e999}')
+        b.send(dict(VALID, z=778, crash=600, ck=1, cv=0))
+        got = [m for m in a.drain(0.6) if m["t"] == "state"]
+        self.assertEqual(got, [dict(VALID, z=778, crash=600, ck=1, cv=0, id=b.id)])
+
     def test_ai_relay_host_only(self):
         a, b = self.join("A"), self.join("B")
         self.to_race(a, b)

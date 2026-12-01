@@ -299,13 +299,14 @@ def add_outline(rgba, colour):
 
 
 def pixelize(img, k, method="mode", palette=None, outline=OUTLINE, max_colours=MAX_COLOURS, clean=True,
-             lines=None, stats=None):
+             lines=None, stats=None, min_open=MIN_OPEN_PX):
     """PIL RGBA image -> PIL RGBA sprite (size / k). palette: list of RGB tuples or None.
     clean: trim silhouette spurs and despeckle lone pixels.
     lines: optional interior-line inputs {"ids": PIL RGBA id pass (same size as img),
     "group_of": int array part index -> group (-1 none), "darkest": {rgb: rgb}, "min_jump": int,
     optional "front": bool per group (front_seam: outline-coloured seam behind those groups)}.
-    stats: optional dict; receives boolean masks "ring" (outline) and "lines" (interior lines)."""
+    stats: optional dict; receives boolean masks "ring" (outline) and "lines" (interior lines).
+    min_open: enclosed openings keeping fewer transparent pixels after the outline are filled (fill_small_holes)."""
     rgba = np.asarray(img.convert("RGBA"))
     small = binarize_alpha(downscale(rgba, k, method))
     if clean:
@@ -328,7 +329,7 @@ def pixelize(img, k, method="mode", palette=None, outline=OUTLINE, max_colours=M
         if lines.get("front") is not None:
             small, seam = front_seam(small, group, depth, lines["front"], outline, lines["min_jump"])
             line |= seam
-    small = fill_small_holes(small)
+    small = fill_small_holes(small, min_open)
     out, ring = add_outline(small, outline)
     if stats is not None:
         stats["ring"], stats["lines"] = ring, line

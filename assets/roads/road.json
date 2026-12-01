@@ -61,7 +61,14 @@
       "road.bg_near_scroll_ratio",
       "player.lean_enter_hold_ticks",
       "player.offroad_shake_px",
-      "player.offroad_shake_ticks"
+      "player.offroad_shake_ticks",
+      "crash.stop_ticks",
+      "crash.thrown.total_ticks",
+      "crash.thrown.airborne_ticks",
+      "crash.thrown.rider_rest_tick",
+      "crash.thrown.bike_rest_tick",
+      "crash.thrown.return_ticks",
+      "crash.slide.* ticks (one sample, 30 images per second)"
     ],
     "sourced": [
       "screen",
@@ -76,14 +83,57 @@
       "road.half_width_m",
       "road.segment_m",
       "road.draw_segments",
-      "road.curve_max_deg_per_segment"
+      "road.curve_max_deg_per_segment",
+      "crash.stop_exponent"
     ],
     "modelled": [
       "road.band_segments",
       "player.accel_v_inf_kmh",
       "player.accel_tau_s",
       "player.lean_exit_hold_ticks",
-      "player.tread_phase_m"
+      "player.tread_phase_m",
+      "crash.thrown.rider_ahead_m (A1: rest 31 m from impact - camera 26.5 m)",
+      "crash.thrown.bike_ahead_m (35 - 26.5 m, not confirmed)"
+    ],
+    "guessed": [
+      "crash.thrown_min_kmh",
+      "crash.slide_min_kmh",
+      "crash.ram_closing_kmh",
+      "crash.thrown.rider_peak_m",
+      "crash.thrown.bike_peak_m",
+      "crash.thrown.sideways_m",
+      "crash.slide.rider_ahead_m",
+      "crash.slide.bike_ahead_m"
     ]
+  },
+  "crash": {
+    "thrown_min_kmh": 150,
+    "slide_min_kmh": 60,
+    "ram_closing_kmh": 80,
+    "stop_ticks": 78,
+    "stop_exponent": 2.33,
+    "thrown": {
+      "total_ticks": 300,
+      "airborne_ticks": 35,
+      "rider_rest_tick": 101,
+      "bike_rest_tick": 145,
+      "return_ticks": 60,
+      "rider_ahead_m": 4.6,
+      "bike_ahead_m": 8.5,
+      "rider_peak_m": 1.5,
+      "bike_peak_m": 2.5,
+      "sideways_m": 2.0
+    },
+    "slide": {
+      "total_ticks": 225,
+      "wobble_ticks": 39,
+      "fall_ticks": 14,
+      "slide_ticks": 66,
+      "return_ticks": 62,
+      "rider_ahead_m": 3,
+      "bike_ahead_m": 6
+    },
+    "rider_poses": 8,
+    "bike_poses": 6
   }
 }

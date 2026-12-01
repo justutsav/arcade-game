@@ -38,6 +38,10 @@
   const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
   const okName = s => typeof s === 'string' && s.length >= 1 && s.length <= 12;
   const okRider = m => isObj(m) && num(m.z, 0, 1e5) && num(m.x, -30, 30) && num(m.v, 0, 120) && int(m.lean, -g.N, g.N);
+  // optional crash fields of a state message (CONTRACT.md 8.2): all three or none
+  const CRASH_KINDS = ['thrown', 'slide'];  // "ck" 0 and 1
+  const okCrash = m => (m.crash === undefined && m.ck === undefined && m.cv === undefined) ||
+    (int(m.crash, 1, 600) && (m.ck === 0 || m.ck === 1) && num(m.cv, 0, 120));
   const okPlayer = p => isObj(p) && int(p.id, 1, MAX_ID) && okName(p.name) && SKINS.includes(p.skin) &&
     typeof p.ready === 'boolean' && typeof p.host === 'boolean';
   const okResult = r => isObj(r) && int(r.id, 1, MAX_ID) && okName(r.name) && (r.time === null || num(r.time, 0, 3600));
@@ -107,7 +111,7 @@
     },
     state(m) {
       const r = racing && int(m.id, 1, MAX_ID) && remotes.get(m.id);
-      if (r && okRider(m) && (m.brake === 0 || m.brake === 1)) aim(r, m);
+      if (r && okRider(m) && (m.brake === 0 || m.brake === 1) && okCrash(m)) aim(r, m);
     },
     ai(m) {
       if (!racing || hostId === myId || !Array.isArray(m.riders) || m.riders.length > AI_PER_MSG) return;
@@ -200,6 +204,15 @@
   // New target from the network: the rider glides there in follow().
   function aim(r, m) {
     r.tz = m.z; r.tx = m.x; r.v = m.v; r.lean = m.lean; r.brake = m.brake === 1; r.age = 0;
+    if (!m.crash) { r.crash = 0; return; }
+    const kind = CRASH_KINDS[m.ck];
+    if (!r.crash || r.crash_kind !== kind || r.crash_v !== m.cv) {
+      // a new crash: the impact point from the fields, as sim.js keeps it for the local rider
+      // shortcut: a crash first seen during its return phase takes the already moving x as the impact x (late joiners only).
+      Object.assign(r, { crash_kind: kind, crash_v: m.cv, crash_x0: m.x,
+        crash_z0: m.z - Sim.crashTravel(D.road.crash, m.cv, m.crash) });
+    }
+    r.crash = m.crash;
   }
 
   // Between messages a remote rider moves on at its last speed; the error to the target shrinks smoothly.
@@ -207,6 +220,8 @@
   // message for STALE ticks (hidden tab, Wi-Fi stall) stays where it was last seen.
   function follow(r) {
     const end = g.course.endZ, v = (r.age = (r.age || 0) + 1) > STALE ? 0 : r.v;
+    // the crash plays on between messages (each message sets the exact tick again)
+    if (r.crash && r.age <= STALE && r.crash < D.road.crash[r.crash_kind].total_ticks - 1) r.crash++;
     r.tz = Math.min(r.tz + v * DT, end);
     r.z = Math.min(r.z + v * DT, end);
     const ez = r.tz - r.z, ex = r.tx - r.x;
@@ -234,7 +249,10 @@
     for (const r of g.riders) if (r.kind === 'remote') follow(r);
     ticks++;
     const L = g.local;
-    if (ticks % STATE_EVERY === 0) send(Object.assign({ t: 'state' }, riderMsg(L), { brake: L.brake ? 1 : 0 }));
+    if (ticks % STATE_EVERY === 0) {
+      send(Object.assign({ t: 'state' }, riderMsg(L), { brake: L.brake ? 1 : 0 },
+        L.crash ? { crash: L.crash, ck: L.crash_kind === 'slide' ? 1 : 0, cv: round(clamp(L.crash_v, 0, 120), 0.1) } : {}));
+    }
     if (hostId === myId && ticks % AI_EVERY === 0) {
       const list = g.riders.filter(r => r.kind === 'ai').map(r => Object.assign({ i: r.ai, skin: r.skin }, riderMsg(r)));
       for (let k = 0; k < list.length; k += AI_PER_MSG) send({ t: 'ai', riders: list.slice(k, k + AI_PER_MSG) });

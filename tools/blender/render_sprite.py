@@ -8,6 +8,7 @@ and sizes, poses, skins with their colour roles and dims). Writes:
     DIR/<skin>/<size>/k<k>/<frame>.png      colour render, canvas x k (tread pattern A)
     DIR/<skin>/<size>/kb<k>/<frame>.png     the same with tread pattern B (wheels turned by half a band)
     DIR/<skin>/<size>/id_k<k>/<frame>.png   R = part index, G = view depth over depth_range_m
+    DIR/<skin>/<size>/k<k>/crash_*.png      crash frames (rider alone, bike alone; colour + id pass, crash canvas)
     DIR/shadow/<frame>.png                  ground shadow: vertical projection of bike + rider, flat colour, full size, canvas x k
     DIR/pole/pole_k<k>.png, road_k<k>.png   1 m vertical pole on the anchor, 1 m line on the road pointing forward
     DIR/render_info.json                    camera, anchors, palettes, part ids, per-frame checks, timings
@@ -128,12 +129,19 @@ class Nodes:
             r = self.math("SQRT", self.math("ADD", self.math("MULTIPLY", dy, dy), self.math("MULTIPLY", dz, dz)))
             return self.math("MULTIPLY", self.math("GREATER_THAN", r, m["ring"][0]), self.math("LESS_THAN", r, m["ring"][1]))
         if "tread" in m:  # n regular grooves around the wheel axle (local X): angle from the Generated y, z
-            n_grooves, duty = m["tread"]
+            n_grooves, duty, lo, hi = m["tread"]
             ph = self.nt.nodes.new("ShaderNodeValue")
             ph.name = ph.label = "tread_phase"  # in pitches: 0 = pattern A, 0.5 = pattern B (render_sprite main)
+            nn = self.nt.nodes.new("ShaderNodeValue")
+            nn.name = nn.label = "tread_n"  # bands per turn (whole number: no seam), set per size by render_sprite main
+            nn.outputs[0].default_value = n_grooves
             ang = self.math("ARCTAN2", self.math("SUBTRACT", self.g("z"), 0.5), self.math("SUBTRACT", self.g("y"), 0.5))
-            t = self.math("ADD", self.math("MULTIPLY", ang, n_grooves / (2 * math.pi)), ph.outputs[0])
-            return self.math("LESS_THAN", self.math("FLOORED_MODULO", t, 1.0), duty)
+            t = self.math("ADD", self.math("MULTIPLY", self.math("MULTIPLY", ang, 1 / (2 * math.pi)), nn.outputs[0]), ph.outputs[0])
+            on = self.math("LESS_THAN", self.math("FLOORED_MODULO", t, 1.0), duty)
+            # phi: radians round the wheel from the contact (bottom, ang -90 deg) towards the rear (-Y, ang +-180 deg)
+            phi = self.math("FLOORED_MODULO", self.math("SUBTRACT", -math.pi / 2, ang), 2 * math.pi)
+            win = self.math("MULTIPLY", self.math("GREATER_THAN", phi, math.radians(lo)), self.math("LESS_THAN", phi, math.radians(hi)))
+            return self.math("MULTIPLY", on, win)
         if "bitmap" in m:
             rows = m["bitmap"]
             w, h = len(rows[0]), len(rows)
@@ -323,10 +331,12 @@ def render_ids(scene, mat, path, k, w, h):
         vs.view_transform = old
 
 
-def set_tread_phase(v):
+def set_tread_phase(v, n=None):
     for mat in bpy.data.materials:
         if mat.node_tree is not None and "tread_phase" in mat.node_tree.nodes:
             mat.node_tree.nodes["tread_phase"].outputs[0].default_value = v
+            if n is not None:
+                mat.node_tree.nodes["tread_n"].outputs[0].default_value = n
 
 
 # ---------------------------------------------------------------- shadow, pole
@@ -439,6 +449,7 @@ def main():
               "part_groups": {n: moto_rig.part_group(n) for n in part_names}, "frames": []}
         for (base_name, pose), view in ((fp, v) for fp in job["poses"] for v in [0] + job.get("views", [])):
             fname = base_name + (f"#y{view}" if view else "")
+            pose = dict(pose, **skin.get("poses", {}).get(base_name, {}))
             joints = moto_rig.set_pose(root, dims, pose)
             lean = root.matrix_world.copy()
             for ob in scene.objects:
@@ -452,6 +463,7 @@ def main():
             fr = {"name": fname, "view_deg": view, "pose": pose, **checks, "anchor_measured_px": {}, "render_s": {}}
             for sz in job["sizes"]:
                 aim_camera(scene, cam_ob, cam, sz["width_px"], sz["height_px"], sz["contact_px"], sz["scale"])
+                set_tread_phase(0.0, moto_rig.TREAD_N.get(sz["name"], moto_rig.TREAD[0]))
                 fr["anchor_measured_px"][sz["name"]] = to_pixel(scene, cam_ob, contact)
                 d = os.path.join(args.out, skin["id"], sz["name"])
                 fr["render_s"][sz["name"]] = render(scene, os.path.join(d, f"k{k}", fname + ".png"), k, sz["width_px"], sz["height_px"])
@@ -460,6 +472,20 @@ def main():
                 set_tread_phase(0.0)
                 render_ids(scene, id_mat, os.path.join(d, f"id_k{k}", fname + ".png"), k, sz["width_px"], sz["height_px"])
             sk["frames"].append(fr)
+        for kind, cname, cp in job.get("crash", []):  # CONTRACT 3.1 "Crash frames": rider alone, bike alone
+            shown = moto_rig.set_crash(root, dims, kind, cp, cam["elevation_deg"])
+            for ob in scene.objects:
+                if ob.name in part_ids:
+                    ob.pass_index = part_ids[ob.name]
+            for sz in job["crash_sizes"]:
+                aim_camera(scene, cam_ob, cam, sz["width_px"], sz["height_px"], sz["contact_px"], sz["scale"])
+                set_tread_phase(0.0, moto_rig.TREAD_N.get(sz["name"], moto_rig.TREAD[0]))
+                d = os.path.join(args.out, skin["id"], sz["name"])
+                render(scene, os.path.join(d, f"k{k}", cname + ".png"), k, sz["width_px"], sz["height_px"])
+                render_ids(scene, id_mat, os.path.join(d, f"id_k{k}", cname + ".png"), k, sz["width_px"], sz["height_px"])
+            sk["frames"].append({"name": cname, "crash": kind, "pose": cp, "parts_shown": len(shown)})
+        for ob in scene.objects:
+            ob.hide_render = False
         info["skins"][skin["id"]] = sk
         info["timing"][skin["id"]] = time.perf_counter() - t_skin
         print(f"[render_sprite] {skin['id']}: {time.perf_counter() - t_skin:.2f} s", flush=True)
@@ -506,6 +532,7 @@ def main():
                 bpy.data.materials.remove(m)
         sz = job["sizes"][0]
         aim_camera(scene, cam_ob, cam, sz["width_px"], sz["height_px"], sz["contact_px"], sz["scale"])
+        set_tread_phase(0.0, moto_rig.TREAD[0])  # the .blend keeps the full-size bands, not the last size rendered
         bpy.context.preferences.filepaths.save_version = 0  # no .blend1 backup next to the asset
         bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(job["blend_path"]), compress=True)
 

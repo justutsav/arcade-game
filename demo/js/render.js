@@ -6,6 +6,14 @@
   const opts = { sprites: true, riders: true, shadows: true, hud: true, debug: false, paused: false };
   const TAG_M = 60;  // LAN name tags only for riders this near (metres); further ones pile up at the horizon
   const tags = [];   // name tags drawn in the last frame (read by the LAN tests)
+  const crashes = [];  // crash sprites drawn in the last frame: { skin, part, frame, key } (read by the checks)
+  // Stand-ins while the atlas lacks a crash frame: the top (rider) or bottom (bike) part of the rider's upright frame,
+  // turned by these angles in degrees and, on the road (`flat`), fitted to `box` metres (the rider at rest is about
+  // 1.37 x 0.66 m, CONTRACT.md 3.1) or else squashed to half height; indexed by the crash frame number (CONTRACT.md 3.1
+  // "Crash frames").
+  const STAND_IN = { rider: { rows: [0, 0.45], deg: [0, 0, 90, 180, 270, 20, 90, 270, 90], flat: [5, 6, 7, 8], box: [1.37, 0.66] },
+    bike: { rows: [0.4, 1], deg: [0, -25, 90, 180, 270, 90, 90], flat: [5, 6] } };
+  const SHADOW_M = [64 / 47.17, 9 / 47.17];  // fx/shadow_crash stand-in: the oval's size in metres (64 x 9 px at PPM)
   let ctx, img, D, F, HY, CAMH, PZ, PPM, fontTints = {}, boxCache = {};
 
   function init(canvas, images, data) {
@@ -170,6 +178,50 @@
     return box;
   }
 
+  // Size suffix of a rider-atlas key at scale s (CONTRACT.md 3.2): @4 at a quarter size or less, @2 at half or less.
+  const sized = (frames, key, s) => key + (s <= 0.25 && frames[key + '@4'] ? '@4' : s <= 0.5 && frames[key + '@2'] ? '@2' : '');
+
+  // One part (rider or bike) of a crash at the position the choreography gives (Sim.crashPose).
+  function drawCrashPart(g, pr, it) {
+    const { r, p, z, x, depth, clip } = it, ppm = F / depth, s = ppm / PPM;
+    if (p.lean !== null) return drawRider(g, pr, { skin: r.skin, z, x, lean: p.lean, brake: false, v: 0 }, depth, clip);
+    const frames = D.atlases.riders ? D.atlases.riders.frames : {};
+    const sx = W / 2 + F * (pr.at(z, 'xw') + x - pr.camX) / depth;
+    const gy = HY - F * (pr.at(z, 'yw') - pr.camY) / depth, sy = gy - p.h * ppm;
+    if (p.shadow && opts.shadows) {
+      if (frames['fx/shadow_crash']) drawFrame('riders', sized(frames, 'fx/shadow_crash', s), sx, gy, ppm, clip);
+      else if (gy - SHADOW_M[1] * ppm < clip) {
+        ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, clip); ctx.clip();
+        ctx.fillStyle = D.palette.global.shadow; ctx.beginPath();
+        ctx.ellipse(Math.round(sx), Math.round(gy - SHADOW_M[1] * ppm / 2), SHADOW_M[0] * ppm / 2, SHADOW_M[1] * ppm / 2, 0, 0, 2 * Math.PI);
+        ctx.fill(); ctx.restore();
+      }
+    }
+    const real = `${r.skin}/crash_${it.part}_${p.frame}`;
+    if (frames[real]) {
+      const key = sized(frames, real, s);
+      crashes.push({ skin: r.skin, part: it.part, frame: p.frame, key });
+      return drawFrame('riders', key, sx, sy, ppm, clip);
+    }
+    // shortcut: stand-in cut from the upright frame and turned; goes away per key once the atlas has the crash frames.
+    const key = sized(frames, `${r.skin}/lean_C0`, s), fr = frames[key], im = img.riders;
+    if (!fr || !im) return null;
+    const S = STAND_IN[it.part], y0 = Math.round(fr.h * S.rows[0]), sh = Math.round(fr.h * S.rows[1]) - y0;
+    const k = ppm / fr.ppm, dw = fr.w * k, dh = sh * k, a = S.deg[p.frame] * Math.PI / 180;
+    const flat = S.flat.includes(p.frame), bw = Math.abs(dw * Math.cos(a)) + Math.abs(dh * Math.sin(a));
+    const bh = Math.abs(dw * Math.sin(a)) + Math.abs(dh * Math.cos(a));  // the turned box
+    const kx = flat && S.box ? S.box[0] * ppm / bw : 1, sq = !flat ? 1 : S.box ? S.box[1] * ppm / bh : 0.5;
+    const half = sq * bh / 2;  // rotated half height: stays above the road
+    if (dw < 1 || dh < 1 || sy - 2 * half >= clip) return null;
+    ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, clip); ctx.clip();
+    ctx.translate(Math.round(sx), Math.round(sy - half)); ctx.scale(kx, sq); ctx.rotate(a);
+    ctx.drawImage(im, fr.x, fr.y + y0, fr.w, sh, -dw / 2, -dh / 2, dw, dh);
+    ctx.restore();
+    crashes.push({ skin: r.skin, part: it.part, frame: p.frame, key: 'stand-in ' + key });
+    const hw = kx * bw / 2;
+    return { key, fr, dx: Math.round(sx - hw), dy: Math.round(sy - 2 * half), dw: Math.round(2 * hw), dh: Math.round(2 * half) };
+  }
+
   function drawSprites(g, pr) {
     const items = [], P = pr.P;
     if (opts.sprites) {
@@ -182,6 +234,16 @@
     if (opts.riders) {
       const maxD = (P.length - 2) * g.road.segment_m;
       for (const r of g.riders) {
+        if (r.crash > 0 && r.crash_kind) {  // a crash: rider and bike are two sprites, depth-sorted on their own
+          const pose = Sim.crashPose(D, r.crash_kind, r.crash, r.crash_v), toward = -Math.sign(r.crash_x0);
+          for (const part of ['bike', 'rider']) {
+            const p = pose[part], z = r.crash_z0 + p.dz, depth = z - pr.camZ;
+            if ((!p.frame && p.lean === null) || depth < 0.5 || depth > maxD) continue;
+            const k = Math.floor(z / g.road.segment_m) - (pr.base + 1);
+            items.push({ depth, r, part, p, z, x: r.crash_x0 + toward * p.side, clip: pr.clip[Math.max(0, k)] });
+          }
+          continue;
+        }
         const depth = r.z - pr.camZ;
         if (depth < 0.5 || depth > maxD) continue;
         const k = Math.floor(r.z / g.road.segment_m) - (pr.base + 1);
@@ -191,8 +253,12 @@
     items.sort((a, b) => b.depth - a.depth);
     let localBox = null;
     const want = [];
+    crashes.length = 0;
     for (const it of items) {
-      if (it.s) {
+      if (it.part) {
+        const box = drawCrashPart(g, pr, it);
+        if (box && (it.part === 'rider' || it.p.lean !== null) && it.r.name && it.depth <= TAG_M) want.push({ name: it.r.name, depth: it.depth, cx: box.dx + box.dw / 2, y: box.dy - 10 });
+      } else if (it.s) {
         const p = P[it.k];
         drawFrame('roadside', it.s.object, W / 2 + F * (p.xw + it.s.x - pr.camX) / p.depth, p.sy, F / p.depth, pr.clip[it.k]);
       } else {
@@ -388,5 +454,5 @@
     return pr;
   }
 
-  root.Render = { init, draw, opts, tags };
+  root.Render = { init, draw, opts, tags, crashes };
 })(window);

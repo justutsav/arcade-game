@@ -92,9 +92,9 @@ def skin_roles(cfg, pal, sid):
         "boots": dark, "boot_slider": ramp(e["suit_secondary"]),
         "body_main": ramp(e["bike_primary"]), "body_panel": ramp(e["bike_secondary"]), "body_accent": ramp(e["bike_accent"]),
         "seat": dark, "exhaust_cap": dark,
-        "tyre": [d0, d1, art_ramp(pal["global"]["white"])[0]],  # lifted band + a grey sheen on the lit side: reads as a cylinder
-        "tyre_side": [d0, d1, d1],  # sidewall: no sheen (a lit sidewall would read as a white-wall tyre in side views)
-        "tread": [d1, d0, d1],  # tread grooves (turning tyre, CONTRACT 3.1): the other dark tone on every band, so they read across the whole crown
+        "tyre": [d0, d1, d1],  # lifted band, no grey sheen: the light tread bands are the only light marks on the tyre (point 14)
+        "tyre_side": [d0, d1, d1],  # sidewall (a lit sidewall would read as a white-wall tyre in side views)
+        "tread": [art_ramp(pal["global"]["white"])[0]],  # tread bands (turning tyre, CONTRACT 3.1): white-ramp shadow grey, luminance ratio >= 2 on the dark crown
         "metal": [art_ramp(pal["global"]["white"])[0]],  # white-ramp shadow grey (art direction 3: swingarm)
         "exhaust": [P0["exhaust"]], "tail_light": [P0["tail_light"]],
     }
@@ -145,6 +145,7 @@ def frame_poses(cfg, frames):
         p = dict(cfg["poses"][src])
         if n.startswith("lean_L"):
             p = {k: (-v if k in signed else v) for k, v in p.items()}
+            p.update(cfg["poses"].get(n, {}))  # optional left-only tweaks (the bike is asymmetric: exhaust side)
         out.append((n, p))
     return out
 
@@ -164,8 +165,15 @@ def build_job(cfg, poses, pal, skins, only_full, blend, views=True):
     for sid in skins:
         roles, e = skin_roles(cfg, pal, sid)
         job_skins.append({"id": sid, "number": e["number"], "roles": roles, "dims": cfg["skins"][sid]["dims"],
+                          "poses": cfg["skins"][sid].get("poses", {}),  # per-skin pose tweaks (part swaps change the leg gap)
                           "roles_3d": {"plate_number": [pal["global"]["outline"]]}})
-    return {"camera": cam, "k": cfg["supersample"], "sizes": sizes,
+    cc = cfg["crash"]
+    crash_sizes = [{"name": s["name"], "scale": s["scale"], "width_px": math.ceil(cc["canvas"]["width_px"] * s["scale"]),
+                    "height_px": math.ceil(cc["canvas"]["height_px"] * s["scale"])} for s in sizes]
+    for s in crash_sizes:
+        s["contact_px"] = [s["width_px"] / 2, s["height_px"] / 2]  # the rig's screen box is centred here
+    crash = [("rider", n, p) for n, p in cc["rider"].items()] + [("bike", n, p) for n, p in cc["bike"].items()]
+    return {"camera": cam, "k": cfg["supersample"], "sizes": sizes, "crash": crash, "crash_sizes": crash_sizes,
             "outline": pal["global"]["outline"], "light": cfg["light"], "poses": frame_poses(cfg, poses["frames"]),
             "dims": dims_raw, "skins": job_skins, "pole_test": True, "views": cfg["views"] if views else [],
             "shadow": dict(cfg["shadow"], colour=pal["global"]["shadow"]),
@@ -202,6 +210,34 @@ def line_inputs(sk, lines_cfg, depth_range):
     rider = {g for n, g in sk["part_groups"].items() if sk["part_type"][n] in RIDER_PARTS}
     return {"group_of": group_of, "darkest": darkest, "min_jump": lines_cfg["min_depth_jump_m"] / (far - near) * 255,
             "front": [g in rider for g in groups]}  # owner's point 7: an outline where the rider overlaps the bike
+
+
+CRASH_MIN_ISLAND_PX = {"full": 20, "@2": 8, "@4": 4}  # a loose bike part (footpeg) floating off the body is noise
+
+
+def drop_islands(a, min_px):
+    """Remove 4-connected opaque pieces (outline included) smaller than min_px."""
+    from collections import deque
+    solid = a[..., 3] == 255
+    seen = np.zeros_like(solid)
+    out = a.copy()
+    h, w = solid.shape
+    for y0, x0 in zip(*np.nonzero(solid)):
+        if seen[y0, x0]:
+            continue
+        q, reg = deque([(y0, x0)]), []
+        seen[y0, x0] = True
+        while q:
+            y, x = q.popleft()
+            reg.append((y, x))
+            for v, u in ((y + 1, x), (y - 1, x), (y, x + 1), (y, x - 1)):
+                if 0 <= v < h and 0 <= u < w and solid[v, u] and not seen[v, u]:
+                    seen[v, u] = True
+                    q.append((v, u))
+        if len(reg) < min_px:
+            ys, xs = zip(*reg)
+            out[list(ys), list(xs)] = 0
+    return out
 
 
 def recolour(a, mapping):
@@ -248,9 +284,15 @@ def pixelize_all(work, info, job, cfg):
                 n = fr["name"]
                 src = Image.open(os.path.join(raw, sid, sz["name"], f"k{k}", n + ".png"))
                 ids = Image.open(os.path.join(raw, sid, sz["name"], f"id_k{k}", n + ".png"))
-                a = np.asarray(px.pixelize(src, k, "mode", palette, outline, lines=dict(lines, ids=ids)))
+                mo = cfg["min_open_px"][sz["name"]]
+                a = np.asarray(px.pixelize(src, k, "mode", palette, outline, lines=dict(lines, ids=ids), min_open=mo))
+                if fr.get("crash"):  # crash frame: no tread pattern B, no brake frame
+                    a = drop_islands(recolour(a, lod) if lod else a, CRASH_MIN_ISLAND_PX[sz["name"]])
+                    Image.fromarray(a).save(os.path.join(d, n + ".png"))
+                    out[sid][sz["name"]][n] = a
+                    continue
                 src_b = Image.open(os.path.join(raw, sid, sz["name"], f"kb{k}", n + ".png"))
-                b = np.asarray(px.pixelize(src_b, k, "mode", palette, outline, lines=dict(lines, ids=ids)))
+                b = np.asarray(px.pixelize(src_b, k, "mode", palette, outline, lines=dict(lines, ids=ids), min_open=mo))
                 if lod:
                     a, b = recolour(a, lod), recolour(b, lod)
                 Image.fromarray(a).save(os.path.join(d, n + ".png"))
@@ -279,8 +321,9 @@ def pixelize_all(work, info, job, cfg):
 
 def tread_overlays(tread_b, work):
     """One overlay per frame and size, shared by all skins (CONTRACT 3.1 'Turning tyre'): the player's pattern-B
-    pixels that differ from pattern A, kept only where every other skin's pattern B is the same pixel (a rival
-    part covering the tyre there would otherwise be painted over). Returns ({key: rgba}, report)."""
+    pixels that differ from pattern A, kept only where every other skin's pattern B differs from its pattern A
+    too (a rival part covering the tyre there would otherwise be painted over). Not colour-equal: at @4 the LOD
+    snaps the band grey to the white mid only on skins with a white ramp. Returns ({key: rgba}, report)."""
     treads, report = {}, {}
     for sname, by_frame in tread_b.items():
         suffix = "" if sname == "full" else sname
@@ -289,7 +332,7 @@ def tread_overlays(tread_b, work):
             a0, b0 = ref
             m = (a0 != b0).any(-1)
             for a, b in by_skin.values():
-                m &= (b == b0).all(-1)
+                m &= (a != b).any(-1)
             lost = {sid: int(((a != b).any(-1) & ~m).sum()) for sid, (a, b) in by_skin.items()}
             report[n + suffix] = {"px": int(m.sum()), "lost_px": {s: v for s, v in lost.items() if v}}
             if not m.any():
@@ -333,6 +376,73 @@ def frame_problems(a, anchor, outline, side_view=False):
     return probs
 
 
+TREAD_BARS_MIN = {"full": 2, "@2": 1}  # rear views: light tread bands per pattern that must show (owner's point 14)
+
+
+def tread_bars(a, t, dark_hex):
+    """(bars in pattern A, bars in pattern B): a bar = a 4-connected patch of >= 3 light pixels (luminance ratio
+    >= 2 against the dark tyre tone) among the pixels the tread overlay t changes (bars tilt with the lean)."""
+    def lum(rgb):
+        c = np.asarray(rgb, float) / 255
+        c = np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+        return c @ [0.2126, 0.7152, 0.0722]
+    on = t[..., 3] == 255
+    d = lum(hex_to_rgb(dark_hex))
+    out = []
+    for im in (a, t):
+        light = np.pad(on & ((lum(im[..., :3]) + 0.05) / (d + 0.05) >= 2), 1)
+        patches = measure_riders.holes(np.where(light[..., None], 0, 255).astype(np.uint8).repeat(4, -1))
+        out.append(sum(1 for n_px, _, _ in patches if n_px >= 3))
+    return tuple(out)
+
+
+def anchored(a, h, w):
+    """Silhouette of a sprite placed with its trimmed box's bottom-centre on (h - 1, w // 2) of an h x w grid."""
+    ys, xs = np.nonzero(a[..., 3] == 255)
+    out = np.zeros((h, w), bool)
+    cx = xs.min() + (xs.max() - xs.min() + 1) // 2
+    out[ys - ys.max() + h - 1, xs - cx + w // 2] = True
+    return out
+
+
+def step_diff(a, b):
+    """Share of differing silhouette pixels between two sprites anchored bottom-centre: |A xor B| / |A or B|."""
+    h, w = max(a.shape[0], b.shape[0]) * 2, max(a.shape[1], b.shape[1]) * 2
+    A, B = anchored(a, h, w), anchored(b, h, w)
+    return float((A ^ B).sum() / (A | B).sum())
+
+
+def crash_checks(frames, job, cc):
+    """Crash frames (CONTRACT 3.1): every skin x pose x size present, the lying rider's box, and the silhouette change
+    between consecutive poses (rider 1-8, bike 1-6) at full size and @2. Returns (problems, report)."""
+    problems, rep = [], {"lying_px": {}, "step_diff": {}}
+    want_w, want_h, tol = cc["lying_px"]
+    names = [n for _, n, _ in job["crash"]]
+    for sid, by_size in frames.items():
+        for sname, fr in by_size.items():
+            missing = [n for n in names if n not in fr]
+            if missing:
+                problems.append(f"{sid}@{sname}: crash frames missing {missing}")
+        a = by_size["full"].get("crash_rider_8")
+        if a is not None:
+            ys, xs = np.nonzero(a[..., 3] == 255)
+            w, h = int(np.ptp(xs) + 1), int(np.ptp(ys) + 1)
+            rep["lying_px"][sid] = [w, h]
+            if abs(w - want_w) > tol or abs(h - want_h) > tol:
+                problems.append(f"{sid}/crash_rider_8: lying box {w} x {h} px, want {want_w} x {want_h} +-{tol}")
+        for sname in ("full", "@2"):
+            if sname not in by_size:
+                continue
+            for kind in ("rider", "bike"):
+                seq = [n for k, n, _ in job["crash"] if k == kind]
+                for p, q in zip(seq, seq[1:]):
+                    d = round(step_diff(by_size[sname][p], by_size[sname][q]), 3)
+                    rep["step_diff"][f"{sid}/{p[6:]}>{q[-1]} {sname}"] = d
+                    if sname == "full" and d < cc["min_step_diff"]:
+                        problems.append(f"{sid}/{p}->{q}: silhouettes differ by {d:.2f}, want >= {cc['min_step_diff']}")
+    return problems, rep
+
+
 def run_checks(work, info, job, frames, cfg, poses, treads):
     problems, report = [], {}
     outline = px.parse_hex_list(info["outline"])[0]
@@ -355,6 +465,11 @@ def run_checks(work, info, job, frames, cfg, poses, treads):
         anchors = {}
         for sz in info["sizes"]:
             for n, a in by_size[sz["name"]].items():
+                if n.startswith("crash_"):  # anchor = bottom-centre of the trimmed box (set on publish)
+                    for p in px.check_sprite(Image.fromarray(a), outline):
+                        problems.append(f"{sid}/{n}@{sz['name']}: {p}")
+                    report["colours"][f"{sid}/{n}@{sz['name']}"] = int(len(np.unique(a[a[..., 3] == 255][:, :3], axis=0)))
+                    continue
                 for p in frame_problems(a, sz["anchor_px"], outline, "#" in n):
                     problems.append(f"{sid}/{n}@{sz['name']}: {p}")
                 t = treads.get(n.removesuffix("_b") + ("" if sz["name"] == "full" else sz["name"]))
@@ -363,13 +478,18 @@ def run_checks(work, info, job, frames, cfg, poses, treads):
                     b[t[..., 3] == 255] = t[t[..., 3] == 255]
                     for p in px.check_sprite(Image.fromarray(b), outline):
                         problems.append(f"{sid}/{n}@{sz['name']} + tread: {p}")
+                    want = TREAD_BARS_MIN.get(sz["name"], 0) if "#" not in n else 0
+                    bars = tread_bars(a, t, cfg["dark_tones"][0])
+                    report.setdefault("tread_bars", {})[f"{sid}/{n}@{sz['name']}"] = bars
+                    if min(bars) < want:
+                        problems.append(f"{sid}/{n}@{sz['name']}: tread bars A/B {bars}, want >= {want} each (point 14)")
                 report["colours"][f"{sid}/{n}@{sz['name']}"] = int(len(np.unique(a[a[..., 3] == 255][:, :3], axis=0)))
-            for fr in sk["frames"]:
+            for fr in (f for f in sk["frames"] if not f.get("crash")):
                 m = fr["anchor_measured_px"][sz["name"]]
                 anchors.setdefault(sz["name"], set()).add(tuple(round(v, 3) for v in m))
                 if any(abs(v - t) > 0.01 for v, t in zip(m, sz["contact_px"])):
                     problems.append(f"{sid}/{fr['name']}@{sz['name']}: contact rendered at {m}, want {sz['contact_px']}")
-        for fr in sk["frames"]:
+        for fr in (f for f in sk["frames"] if not f.get("crash")):
             tag = f"{sid}/{fr['name']}"
             if fr["collisions"]:
                 problems.append(f"{tag}: rider/bike collisions {fr['collisions']}")
@@ -380,6 +500,15 @@ def run_checks(work, info, job, frames, cfg, poses, treads):
                 problems.append(f"{tag}: hand/foot {err:.4f} m off its grip/peg (out of reach)")
             report["rig"][tag] = {"lowest_z_m": round(fr["lowest_z_m"], 5), "lowest_part": fr["lowest_part"], "attach_max_m": err}
         report.setdefault("anchors", {})[sid] = {k: sorted(v) for k, v in anchors.items()}
+    # silhouette openings on every skin (owner's points 9, 11, 13): in LAN play any skin can be the local rider
+    for sid, by_size in frames.items():
+        for n, a in by_size["full"].items():
+            if "#" not in n and not n.startswith("crash_"):
+                p = measure_riders.holes_problem(n, a)
+                if p:
+                    problems.append(f"{sid}/{n}: {p}")
+    crash_problems, report["crash"] = crash_checks(frames, job, cfg["crash"])
+    problems += crash_problems
     # proportion gate on the player
     figs = measure_riders.measure_skin(work, "player") if "player" in frames else {}
     rows, failed = measure_riders.gate(figs, poses, cfg["gate_waivers"])
@@ -488,7 +617,63 @@ def pack_atlas(entries):
     return sheet, frames
 
 
-def publish(frames, shadows, info, names, treads):
+def crash_anchor(a):
+    """CONTRACT 3.1 crash frames: bottom row, centre column of the trimmed box (canvas coordinates)."""
+    ys, xs = np.nonzero(a[..., 3])
+    return int(xs.min() + (xs.max() - xs.min() + 1) // 2), int(ys.max())
+
+
+def crash_shadow(cc, colour):
+    """fx/shadow_crash: a flat oval w x h px in the shadow colour (drawn on the road under a flying sprite)."""
+    w, h = cc["shadow_px"]
+    yy, xx = np.mgrid[0:h, 0:w]
+    m = ((xx + 0.5 - w / 2) / (w / 2)) ** 2 + ((yy + 0.5 - h / 2) / (h / 2)) ** 2 <= 1.0
+    a = np.zeros((h, w, 4), np.uint8)
+    a[m] = (*hex_to_rgb(colour), 255)
+    return a
+
+
+def crash_sheets(folder, sid, by_size, crash_names):
+    """_crash.png (labelled, 4x: full and @2 rows) and _crash.gif (4x, rider 1-8 beside bike 1-6, 100 ms)."""
+    riders = [n for n in crash_names if "rider" in n]
+    bikes = [n for n in crash_names if "bike" in n]
+
+    def cells(size, ns):
+        h, w = trimmed_hw([by_size[size][n] for n in ns])
+        return [(n[6:] + ("" if size == "full" else size), on_road(trim_pad(by_size[size][n], h, w))) for n in ns]
+    rows = [(f"crash: rider alone ({s})", cells(s, riders)) for s in ("full", "@2") if s in by_size]
+    rows += [(f"crash: bike alone ({s})", cells(s, bikes)) for s in ("full", "@2") if s in by_size]
+    rows_sheet(f"{sid}: crash frames at 4x (nearest, anchored bottom-centre)", rows, 4).save(os.path.join(folder, "_crash.png"))
+    full = by_size["full"]
+    h, w = trimmed_hw([full[n] for n in crash_names])
+    big = []
+    for i in range(len(riders)):
+        im = Image.new("RGBA", (2 * w + 4, h), SHEET_ROAD)
+        im.alpha_composite(Image.fromarray(trim_pad(full[riders[i]], h, w)), (0, 0))
+        im.alpha_composite(Image.fromarray(trim_pad(full[bikes[min(i, len(bikes) - 1)]], h, w)), (w + 4, 0))
+        big.append(im.convert("RGB").resize((im.width * 4, im.height * 4), Image.NEAREST))
+    pal_img = big[0].quantize(colors=64, method=Image.MEDIANCUT, dither=0)
+    gif = [im.quantize(palette=pal_img, dither=0) for im in big]
+    gif[0].save(os.path.join(folder, "_crash.gif"), save_all=True, append_images=gif[1:], duration=100, loop=0, optimize=False)
+
+
+def trimmed_hw(arrays):
+    """Largest trimmed (h, w) over the sprites."""
+    boxes = [(np.ptp(ys) + 1, np.ptp(xs) + 1) for ys, xs in (np.nonzero(a[..., 3]) for a in arrays)]
+    return int(max(b[0] for b in boxes)), int(max(b[1] for b in boxes))
+
+
+def trim_pad(a, h, w):
+    """The sprite's trimmed box placed bottom-centre on an h x w transparent canvas (shared anchor)."""
+    ys, xs = np.nonzero(a[..., 3])
+    t = a[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+    out = np.zeros((h, w, 4), np.uint8)
+    x0 = w // 2 - t.shape[1] // 2
+    out[h - t.shape[0]:, x0:x0 + t.shape[1]] = t
+    return out
+
+
+def publish(frames, shadows, info, names, treads, crash_names=(), crash_shadow_a=None):
     """Write the sprites, sheets and atlas into the project."""
     sizes = {s["name"]: s for s in info["sizes"]}
     entries = []
@@ -503,11 +688,16 @@ def publish(frames, shadows, info, names, treads):
             suffix = "" if sname == "full" else sname
             for n, a in fr.items():
                 Image.fromarray(a).save(os.path.join(folder, n + suffix + ".png"))
-                entries.append((f"{sid}/{n}{suffix}", a, sizes[sname]["anchor_px"], sizes[sname]["ppm"]))
+                entries.append((f"{sid}/{n}{suffix}", a, crash_anchor(a) if n.startswith("crash_") else sizes[sname]["anchor_px"],
+                                sizes[sname]["ppm"]))
         rider_sheets(folder, sid, by_size, shadows, names, treads)
+        crash_sheets(folder, sid, by_size, crash_names)
     for n, a in shadows.items():
         Image.fromarray(a).save(os.path.join(fx, f"shadow_{n}.png"))
         entries.append((f"fx/shadow_{n}", a, sizes["full"]["anchor_px"], sizes["full"]["ppm"]))
+    if crash_shadow_a is not None:
+        Image.fromarray(crash_shadow_a).save(os.path.join(fx, "shadow_crash.png"))
+        entries.append(("fx/shadow_crash", crash_shadow_a, crash_anchor(crash_shadow_a), sizes["full"]["ppm"]))
     for n, a in treads.items():
         sname = next((s for s in sizes if s != "full" and n.endswith(s)), "full")
         Image.fromarray(a).save(os.path.join(fx, f"tread_{n}.png"))
@@ -554,9 +744,16 @@ def main():
     problems, report = run_checks(args.work, info, job, frames, cfg, poses, treads)
     report["tread"] = tread_report
     names = [n for n, _ in job["poses"]]
+    crash_names = [n for _, n, _ in job["crash"]]
+    shadow_crash = crash_shadow(cfg["crash"], pal["global"]["shadow"])
     published = None
     if not args.no_publish and not partial:
-        published = publish(frames, shadows, info, names, treads)
+        published = publish(frames, shadows, info, names, treads, crash_names, shadow_crash)
+        keys = set(load_json(P["atlas_json"])["frames"])
+        want = {f"{s}/{n}{'' if z == 'full' else z}" for s in frames for n in crash_names for z in frames[s]} | {"fx/shadow_crash"}
+        if want - keys:
+            problems.append(f"atlas lacks crash keys {sorted(want - keys)[:5]}... ({len(want - keys)})")
+        report["crash"]["atlas_keys"] = len(want & keys)
     report.update({"budget": budget, "blender_s": blender_s, "total_s": time.perf_counter() - t0, "problems": problems,
                    "published": published, "shadow_info": info.get("shadow")})
     with open(os.path.join(args.work, "checks.json"), "w") as f:
@@ -571,6 +768,10 @@ def main():
           "skipped (empty):", sorted(k for k, v in tread_report.items() if not v["px"]) or "none")
     print("colours per skin palette:", budget, "max per frame:", max(report["colours"].values()))
     print(f"blender {blender_s and round(blender_s, 1)} s, total {report['total_s']:.1f} s, published: {published}")
+    cr = report["crash"]
+    print("crash: lying rider box", cr["lying_px"], "| step diff min full",
+          min(v for k, v in cr["step_diff"].items() if k.endswith(" full")), "@2",
+          min((v for k, v in cr["step_diff"].items() if k.endswith(" @2")), default=None), "| atlas crash keys", cr.get("atlas_keys"))
     print("PROBLEMS:", *problems, sep="\n  ")
     return 1 if problems else 0
 

@@ -34,7 +34,8 @@ DIMS_PATH = os.path.normpath(os.path.join(HERE, "..", "..", "assets", "source3d"
 #   {"chevron": [z0, slope, half]}                             V on the back (gy < 0.5), point at gz = z0
 #   {"bitmap": [rows...], "box": [x0, x1, z0, z1]}             '1' cells of a pixel pattern (gx, gz)
 #   {"ring": [lo, hi]}                                         lo < radius from the box centre in the y-z plane < hi
-#   {"tread": [n, duty]}                                       n grooves around the local X axis, each duty x the pitch
+#   {"tread": [n, duty, lo, hi]}                               n grooves around the local X axis, each duty x the pitch,
+#                                                              only lo..hi degrees round from the bottom towards the rear
 #   {"all": [mask, ...]}                                       every mask true
 DIGITS = {  # 3x5 pixel digits for the plate number (own design)
     "0": ["111", "101", "101", "101", "111"], "1": ["010", "110", "010", "010", "111"],
@@ -51,13 +52,17 @@ def number_rows(number):
     return ["0".join(d[r] for d in digs) for r in range(5)]
 
 
-TREAD = [18, 0.4]  # tread grooves around the wheel (pitch ~5 px at axle height, 1-2 rows each), owner point 14
+# Tread bands (owner point 14): 15 per turn = a 24 deg pitch, about 6 rows on the rear crown at full size; duty 0.36
+# = about 2 rows each; only 82..138 deg round from the contact (about 10..24 rows up at C0, computed from
+# U = 47.166 * R * (cos10 (1 - cos phi) - sin10 sin phi), R 0.318 m), so the lowest rows stay plain dark.
+TREAD = [15, 0.36, 82, 138]
+TREAD_N = {"@2": 10, "@4": 6}  # per size: smaller sprites need coarser bands (15 per turn is 3 rows at @2, 1.5 at @4), or they vanish
 
 
 def material_specs(number):
     back = {"band": "y", "lo": -1, "hi": 0.10}
     return {
-        "tyre": ("tyre", [("tyre_side", {"ring": [-1, 0.385]}), ("tread", {"tread": TREAD})]),
+        "tyre": ("tyre", [("tread", {"tread": TREAD}), ("tyre_side", {"ring": [-1, 0.385]})]),  # sidewall over the tread: bands on the crown only
         "rim": ("metal", []),
         "chassis": ("metal", []),
         "engine": ("seat", []),
@@ -117,6 +122,8 @@ ALLOWED_CONTACT = {
     ("pelvis", "tail_hump"), ("thigh", "seat"), ("thigh", "tail_unit"), ("thigh", "tank"), ("thigh", "tail_hump"),
     ("knee", "tank"), ("upper_arm", "tank"), ("forearm", "tank"), ("forearm", "clipon"), ("glove", "clipon"), ("boot", "footpeg"),
     ("shin", "tank"),  # the outside leg clamps the tank at full lean
+    ("elbow", "tank"),  # the outside arm lies along the top of the tank (reference/05)
+    ("glove", "fairing"), ("forearm", "fairing"),  # the low clip-ons sit just behind the fairing's upper edge
 }
 # Joints tested for lying inside a bike part, and the rider part each one belongs to.
 JOINT_PARTS = {"elbow": "elbow", "knee": "knee", "ankle": "boot", "hip": "thigh"}
@@ -126,7 +133,7 @@ SEGMENTS = {"tyre_around": 48, "tyre_arc": 12, "blob_u": 24, "blob_v": 14, "tube
 
 POSE_KEYS = ("roll_deg", "hip_shift_m", "hip_drop_m", "hip_fwd_m", "torso_pitch_deg", "torso_roll_deg", "torso_yaw_deg",
              "head_roll_deg", "head_yaw_deg", "knee_out_in_m", "knee_out_out_m", "knee_drop_in_m", "elbow_out_m", "elbow_up_out_m", "elbow_out_in_m",
-             "ankle_out_in_m", "ankle_drop_in_m")
+             "ankle_out_in_m", "ankle_drop_in_m", "ankle_back_in_m", "foot_yaw_in_deg", "grip_in_out_m", "leg_girth_in")
 SIGNED_KEYS = ("roll_deg", "hip_shift_m", "torso_roll_deg", "torso_yaw_deg", "head_roll_deg", "head_yaw_deg")
 
 
@@ -464,6 +471,8 @@ def rider_joints(d, pose):
         shoulder = j["shoulder_c"] + X * (sx * d["shoulder_half_width"]) + Y * d["shoulder_fwd"]
         grip = flip(d["grip"])
         outside = bool(inside) and sx != inside  # the outside arm reaches across the tank: its elbow goes out and up
+        if outside:  # the outside hand holds the inner end of its grip rubber (lower on screen at full lean)
+            grip = grip + (flip(d["clipon_inner"]) - grip).normalized() * pose["grip_in_out_m"]
         if outside:
             lift = Vector((pose["elbow_out_m"], 0, pose["elbow_up_out_m"]))
         else:  # the inside elbow drops out and down toward the road (technique note 05, section 2)
@@ -472,20 +481,54 @@ def rider_joints(d, pose):
                                    shoulder + flip(d["elbow_pole"] + lift))
         hip = hip_c + hip_side * sx
         ankle_t = flip(d["footpeg"] + d["ankle_from_peg"])
-        if sx == inside:  # inside foot on its toes (ball of the foot stays on the peg), heel dropped out and down
-            ankle_t = ankle_t + flip(Vector((pose["ankle_out_in_m"], 0, -pose["ankle_drop_in_m"])))
+        toe = flip(d["footpeg"] + Vector((-0.01, d["boot_length"] * 0.55, -0.015)))
+        if sx == inside:  # inside foot off the peg, down toward the road (owner's points 5, 11): the boot moves
+            # with the ankle and turns its toes in toward the bike by foot_yaw_in_deg
+            ankle_t = ankle_t + flip(Vector((pose["ankle_out_in_m"], -pose["ankle_back_in_m"], -pose["ankle_drop_in_m"])))
+            foot = Vector((-0.01, d["boot_length"] * 0.55, -0.015)) - d["ankle_from_peg"]  # ankle -> toe on the peg
+            toe = ankle_t + flip(_rot("Z", pose["foot_yaw_in_deg"]) @ foot)
         knee_out = pose["knee_out_in_m"] if sx == inside else pose["knee_out_out_m"]
         knee_drop = pose["knee_drop_in_m"] if sx == inside else 0.0
         pole = hip + flip(d["knee_pole"] + Vector((knee_out, 0, -knee_drop)))
         knee, ankle = two_bone_ik(hip, ankle_t, d["thigh_length"], d["shin_length"], pole)
-        toe = flip(d["footpeg"] + Vector((-0.01, d["boot_length"] * 0.55, -0.015)))
         j[side] = {"shoulder": shoulder, "elbow": elbow, "wrist": wrist, "grip": grip,
-                   "hip": hip, "knee": knee, "ankle": ankle, "ankle_target": ankle_t, "toe": toe}
+                   "hip": hip, "knee": knee, "ankle": ankle, "ankle_target": ankle_t, "toe": toe,
+                   "heel": ankle + Vector((0, -0.05, 0.03))}
     return j
 
 
-def build_rider(d, pose, parent):
-    j = rider_joints(d, pose)
+def crash_joints(d, cp):
+    """Free pose (crash): joints in the rider's own frame (hip centre at the origin, X right, Y forward = the way
+    the chest faces, Z up). cp: spine_deg (forward bend of the torso), head_deg (head pitched up against the torso),
+    hand_L/R [x, y, z] (wrist target from the shoulder, torso axes, metres), foot_L/R (ankle target from the hip
+    joint, body axes). Elbows bend back and out, knees forward (two-bone IK, limb lengths from dims)."""
+    R = _rot("X", -cp["spine_deg"])
+    X, Y, Z = R.col[0].copy(), R.col[1].copy(), R.col[2].copy()
+    j = {"axes": (X, Y, Z), "hip_c": Vector((0, 0, 0)), "shoulder_c": Z * d["torso_length"]}
+    head_R = _rot("X", -(cp["spine_deg"] - cp["head_deg"]))
+    HX, HY, HZ = head_R.col[0].copy(), head_R.col[1].copy(), head_R.col[2].copy()
+    j["head_axes"] = (HX, HY, HZ)
+    ho = d["helmet_offset"]
+    j["neck"] = j["shoulder_c"] + Z * d["neck_base"]
+    j["helmet"] = j["neck"] + HX * ho.x + HY * ho.y + HZ * ho.z
+    by = Vector((0, 1, 0))
+    for side, sx in (("R", 1.0), ("L", -1.0)):
+        shoulder = j["shoulder_c"] + X * (sx * d["shoulder_half_width"]) + Y * d["shoulder_fwd"]
+        h = cp["hand_" + side]
+        elbow, wrist = two_bone_ik(shoulder, shoulder + X * h[0] + Y * h[1] + Z * h[2], d["upper_arm_length"],
+                                   d["forearm_length"], shoulder + X * (sx * 0.3) - Y * 0.25)
+        hip = X * (sx * d["hip_half_width"])
+        knee, ankle = two_bone_ik(hip, hip + Vector(cp["foot_" + side]), d["thigh_length"], d["shin_length"],
+                                  hip + Vector((sx * 0.1, 0.5, 0)))
+        s_ = (ankle - knee).normalized()
+        f = (by - s_ * by.dot(s_)).normalized()  # the foot points forward, square to the shin
+        j[side] = {"shoulder": shoulder, "elbow": elbow, "wrist": wrist, "hip": hip, "knee": knee, "ankle": ankle,
+                   "toe": ankle + f * d["boot_length"] * 0.75, "heel": ankle - f * 0.05 - s_ * 0.03}
+    return j
+
+
+def build_rider(d, pose, parent, j=None):
+    j = j or rider_joints(d, pose)
     X, Y, Z = j["axes"]
     tr = d["torso_radii"]
     tl = d["torso_length"]
@@ -499,9 +542,12 @@ def build_rider(d, pose, parent):
          axes=(X, Y, Z), p=2.3)
     tube("neck", "neck", parent, j["shoulder_c"], j["helmet"], 0.055, 0.05)
     blob("helmet", "helmet", parent, j["helmet"], d["helmet_radii"], axes=j["head_axes"], p=2.15)
-    ar, lr = d["arm_radius"], d["thigh_radius"]
+    ar = d["arm_radius"]
+    inside = math.copysign(1.0, pose["roll_deg"]) if pose["roll_deg"] else 0.0
     for s in ("L", "R"):
         L = j[s]
+        g = pose["leg_girth_in"] if inside == (1.0 if s == "R" else -1.0) else 1.0  # inside leg seen along its length at lean
+        lr = d["thigh_radius"] * g
         blob(f"shoulder_{s}", "shoulder", parent, L["shoulder"], Vector((ar * 1.45,) * 3), p=2.0)
         tube(f"upper_arm_{s}", "upper_arm", parent, L["shoulder"], L["elbow"], ar * 1.05, ar * 0.95)
         blob(f"elbow_{s}", "elbow", parent, L["elbow"], Vector((ar,) * 3), p=2.0)
@@ -509,8 +555,8 @@ def build_rider(d, pose, parent):
         blob(f"glove_{s}", "glove", parent, L["wrist"], Vector((d["glove_radius"],) * 3), p=2.0)
         tube(f"thigh_{s}", "thigh", parent, L["hip"], L["knee"], lr, lr * 0.78)
         blob(f"knee_{s}", "knee", parent, L["knee"], Vector((lr * 0.8,) * 3), p=2.0)
-        tube(f"shin_{s}", "shin", parent, L["knee"], L["ankle"], d["shin_radius"], d["shin_radius"] * 0.8)
-        tube(f"boot_{s}", "boot", parent, L["ankle"] + Vector((0, -0.05, 0.03)), L["toe"], d["boot_radius"], d["boot_radius"] * 0.7)
+        tube(f"shin_{s}", "shin", parent, L["knee"], L["ankle"], d["shin_radius"] * g, d["shin_radius"] * 0.8 * g)
+        tube(f"boot_{s}", "boot", parent, L["heel"], L["toe"], d["boot_radius"], d["boot_radius"] * 0.7)
     return j
 
 
@@ -536,6 +582,39 @@ def set_pose(root, dims, pose):
     root.matrix_world = lean_matrix(dims, pose["roll_deg"])
     bpy.context.view_layer.update()
     return joints
+
+
+CRASH_RIDER_POSE = {k: 0.0 for k in POSE_KEYS} | {"leg_girth_in": 1.0}  # build_rider's pose keys for a free pose
+
+
+def set_crash(root, dims, kind, cp, elevation_deg):
+    """Crash frame: the rider alone ('rider', free pose cp) or the bike alone ('bike'), turned by cp['body']
+    ([x, y, z] degrees, XYZ Euler, about the rider's hip centre / the bike's middle) and moved so the middle of its
+    screen box (flat camera, elevation_deg down) sits on the world origin. The other half is hidden."""
+    from mathutils import Euler
+    root.matrix_world = Matrix.Identity(4)
+    if kind == "rider":
+        build_rider(dims, CRASH_RIDER_POSE, root, crash_joints(dims, cp))
+        pivot = Vector((0, 0, 0))
+    else:
+        pivot = Vector((0, dims["wheelbase"] / 2, dims["rear_wheel_radius"] + 0.1))
+    rot = Euler([math.radians(a) for a in cp["body"]], "XYZ").to_matrix().to_4x4()
+    root.matrix_world = rot @ Matrix.Translation(-pivot)
+    bpy.context.view_layer.update()
+    shown = []
+    for ob in bpy.data.objects:
+        if ob.type == "MESH" and "part" in ob:
+            ob.hide_render = (ob["part"] in RIDER_PARTS) != (kind == "rider")
+            if not ob.hide_render:
+                shown.append(ob)
+    el = math.radians(elevation_deg)
+    pts = [ob.matrix_world @ v.co for ob in shown for v in ob.data.vertices]
+    xs = [p.x for p in pts]
+    us = [p.z * math.cos(el) + p.y * math.sin(el) for p in pts]
+    shift = Vector(((min(xs) + max(xs)) / -2, 0, (min(us) + max(us)) / -2 / math.cos(el)))
+    root.matrix_world = Matrix.Translation(shift) @ root.matrix_world
+    bpy.context.view_layer.update()
+    return shown
 
 
 def attach_errors(joints):

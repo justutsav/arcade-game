@@ -13,6 +13,10 @@
   const g = Sim.create(D, { seed: Number.isFinite(seed) ? seed : 1, autoplay: q.get('autoplay') === '1', rider,
     course: q.get('course') });
   Render.opts.debug = q.get('debug') === '1';
+  // crashat=<seconds>: autoplay forces one thrown crash at that race time (for the demo video)
+  const crashAt = parseFloat(q.get('crashat'));
+  if (q.has('crashat') && !(crashAt >= 0)) console.warn(`invalid crashat "${q.get('crashat')}", ignored`);
+  let crashForced = false;
 
   const screen = document.getElementById('screen');
   const canvas = document.createElement('canvas');
@@ -75,7 +79,14 @@
   }
 
   function step(n) {
-    for (let i = 0; i < n; i++) if (!Render.opts.paused) Sim.step(g, input());
+    for (let i = 0; i < n; i++) {
+      if (Render.opts.paused) continue;
+      Sim.step(g, input());
+      if (g.autoplay && !crashForced && g.mode === 'race' && g.raceT >= crashAt && !g.local.crash) {
+        crashForced = true;
+        Sim.startCrash(g, g.local, 'thrown');
+      }
+    }
     window.demo.done = g.done;
     redraw();
   }
@@ -86,7 +97,13 @@
     if (window.demo.ready) redraw();
   }
 
-  window.demo = { ready: false, canvas, step, done: false };
+  // crash(kind): test and capture hook, starts a crash of that kind ('thrown' or 'slide') on the local rider at once
+  function crash(kind) {
+    if (kind !== 'thrown' && kind !== 'slide') throw new Error(`unknown crash kind "${kind}"`);
+    Sim.startCrash(g, g.local, kind);
+  }
+
+  window.demo = { ready: false, canvas, step, done: false, crash };
   window.game = g;  // for tools/engine_check.py and the LAN client
 
   function start() {

@@ -9,89 +9,103 @@ ours: measured on the rendered frames by `tools/measure_riders.py`. Waived figur
 |---|---|---|---|---|---|
 | C0 box_w | 32 | 31 | 1 | 2 | ok |
 | C0 box_h | 70 | 71 | -1 | 2 | ok |
-| C0 tail_light_x_in | 0.0 | 0 | 0.0 | 3 | ok |
-| C0 tail_light_up | 36.12 | 35.3 | 0.82 | 3 | ok |
-| C0 helmet_x_in | 0.0 | 0 | 0.0 | 3 | ok |
-| C0 helmet_up | 64.98 | 66.1 | -1.12 | 3 | ok |
-| C0 helmet_part_x_in | 0.0 | 0 | 0.0 | 3 | ok |
-| C0 helmet_part_up | 64.49 | 66.1 | -1.61 | 3 | ok |
+| C0 tail_light_x_in | 0.0 | 0 | 0.0 | 2 | ok |
+| C0 tail_light_up | 35.6 | 35.3 | 0.3 | 2 | ok |
+| C0 helmet_x_in | 0.0 | 0 | 0.0 | 2 | ok |
+| C0 helmet_up | 64.98 | 66.1 | -1.12 | 2 | ok |
+| C0 helmet_part_x_in | 0.0 | 0 | 0.0 | 2 | ok |
+| C0 helmet_part_up | 64.49 | 66.1 | -1.61 | 2 | ok |
 | L1 box_w | 36 | 35 | 1 | 2 | ok |
 | R1 box_w | 36 | 35 | 1 | 2 | ok |
 | L1 box_h | 70 | 69 | 1 | 2 | ok |
 | R1 box_h | 70 | 69 | 1 | 2 | ok |
-| L1 tail_light_x_in | 12.85 | 13.2 | -0.35 | 3 | ok |
-| R1 tail_light_x_in | 12.85 | 13.2 | -0.35 | 3 | ok |
-| L1 tail_light_up | 33.35 | 31.3 | 2.05 | 3 | ok |
-| R1 tail_light_up | 33.35 | 31.3 | 2.05 | 3 | ok |
-| L1 helmet_x_in | 13.58 | 13.0 | 0.58 | 3 | ok |
-| R1 helmet_x_in | 13.58 | 13.0 | 0.58 | 3 | ok |
-| L1 helmet_up | 64.87 | 63.7 | 1.17 | 3 | ok |
-| R1 helmet_up | 64.87 | 63.7 | 1.17 | 3 | ok |
-| L1 helmet_part_x_in | 13.5 | 13.0 | 0.5 | 3 | ok |
-| R1 helmet_part_x_in | 13.55 | 13.0 | 0.55 | 3 | ok |
-| L1 helmet_part_up | 64.11 | 63.7 | 0.41 | 3 | ok |
-| R1 helmet_part_up | 64.07 | 63.7 | 0.37 | 3 | ok |
-| L2 box_w | 46 | 45 | 1 | 2 | ok |
-| R2 box_w | 46 | 45 | 1 | 2 | ok |
-| L2 box_h | 63 | 61 | 2 | 2 | ok |
-| R2 box_h | 63 | 61 | 2 | 2 | ok |
-| L2 tail_light_x_in | 17.47 | 18.7 | -1.23 | 3 | ok |
-| R2 tail_light_x_in | 17.47 | 18.7 | -1.23 | 3 | ok |
-| L2 tail_light_up | 31.1 | 28.4 | 2.7 | 3 | ok |
-| R2 tail_light_up | 31.1 | 28.4 | 2.7 | 3 | ok |
-| L2 helmet_x_in | 27.65 | 26.1 | 1.55 | 3 | ok |
-| R2 helmet_x_in | 27.65 | 26.1 | 1.55 | 3 | ok |
-| L2 helmet_up | 57.87 | 55.5 | 2.37 | 3 | ok |
-| R2 helmet_up | 57.87 | 55.5 | 2.37 | 3 | ok |
-| L2 helmet_part_x_in | 27.81 | 26.1 | 1.71 | 3 | ok |
-| R2 helmet_part_x_in | 27.81 | 26.1 | 1.71 | 3 | ok |
-| L2 helmet_part_up | 57.18 | 55.5 | 1.68 | 3 | ok |
-| R2 helmet_part_up | 57.18 | 55.5 | 1.68 | 3 | ok |
-| L3 box_w | 57 | 58 | -1 | 2 | ok |
-| R3 box_w | 57 | 58 | -1 | 2 | ok |
-| L3 box_h | 55 | 53 | 2 | 2 | ok |
-| R3 box_h | 55 | 53 | 2 | 2 | ok |
-| L3 tail_light_x_in | 22.69 | 25.1 | -2.41 | 3 | ok |
-| R3 tail_light_x_in | 22.69 | 25.1 | -2.41 | 3 | ok |
-| L3 tail_light_up | 27.19 | 27.6 | -0.41 | 3 | ok |
-| R3 tail_light_up | 27.19 | 27.6 | -0.41 | 3 | ok |
-| L3 helmet_x_in | 31.39 | 36.7 | -5.31 | 3 | WAIVED |
-| R3 helmet_x_in | 31.39 | 36.7 | -5.31 | 3 | WAIVED |
-| L3 helmet_up | 49.44 | 47.3 | 2.14 | 3 | ok |
-| R3 helmet_up | 49.44 | 47.3 | 2.14 | 3 | ok |
-| L3 helmet_part_x_in | 38.79 | 36.7 | 2.09 | 3 | ok |
-| R3 helmet_part_x_in | 38.84 | 36.7 | 2.14 | 3 | ok |
-| L3 helmet_part_up | 49.64 | 47.3 | 2.34 | 3 | ok |
-| R3 helmet_part_up | 49.59 | 47.3 | 2.29 | 3 | ok |
+| L1 tail_light_x_in | 13.15 | 13.2 | -0.05 | 2 | ok |
+| R1 tail_light_x_in | 13.22 | 13.2 | 0.02 | 2 | ok |
+| L1 tail_light_up | 32.65 | 31.3 | 1.35 | 2 | ok |
+| R1 tail_light_up | 32.69 | 31.3 | 1.39 | 2 | ok |
+| L1 helmet_x_in | 14.71 | 13.0 | 1.71 | 2 | ok |
+| R1 helmet_x_in | 14.71 | 13.0 | 1.71 | 2 | ok |
+| L1 helmet_up | 65.01 | 63.7 | 1.31 | 2 | ok |
+| R1 helmet_up | 65.01 | 63.7 | 1.31 | 2 | ok |
+| L1 helmet_part_x_in | 14.66 | 13.0 | 1.66 | 2 | ok |
+| R1 helmet_part_x_in | 14.66 | 13.0 | 1.66 | 2 | ok |
+| L1 helmet_part_up | 64.13 | 63.7 | 0.43 | 2 | ok |
+| R1 helmet_part_up | 64.13 | 63.7 | 0.43 | 2 | ok |
+| L2 box_w | 43 | 45 | -2 | 2 | ok |
+| R2 box_w | 45 | 45 | 0 | 2 | ok |
+| L2 box_h | 62 | 61 | 1 | 2 | ok |
+| R2 box_h | 62 | 61 | 1 | 2 | ok |
+| L2 tail_light_x_in | 18.31 | 18.7 | -0.39 | 2 | ok |
+| R2 tail_light_x_in | 18.28 | 18.7 | -0.42 | 2 | ok |
+| L2 tail_light_up | 29.84 | 28.4 | 1.44 | 2 | ok |
+| R2 tail_light_up | 29.94 | 28.4 | 1.54 | 2 | ok |
+| L2 helmet_x_in | 26.12 | 26.1 | 0.02 | 2 | ok |
+| R2 helmet_x_in | 26.12 | 26.1 | 0.02 | 2 | ok |
+| L2 helmet_up | 56.82 | 55.5 | 1.32 | 2 | ok |
+| R2 helmet_up | 56.82 | 55.5 | 1.32 | 2 | ok |
+| L2 helmet_part_x_in | 27.19 | 26.1 | 1.09 | 2 | ok |
+| R2 helmet_part_x_in | 27.19 | 26.1 | 1.09 | 2 | ok |
+| L2 helmet_part_up | 56.75 | 55.5 | 1.25 | 2 | ok |
+| R2 helmet_part_up | 56.75 | 55.5 | 1.25 | 2 | ok |
+| L3 box_w | 56 | 58 | -2 | 2 | ok |
+| R3 box_w | 56 | 58 | -2 | 2 | ok |
+| L3 box_h | 54 | 53 | 1 | 2 | ok |
+| R3 box_h | 54 | 53 | 1 | 2 | ok |
+| L3 tail_light_x_in | 23.31 | 25.1 | -1.79 | 2 | ok |
+| R3 tail_light_x_in | 23.31 | 25.1 | -1.79 | 2 | ok |
+| L3 tail_light_up | 25.81 | 27.6 | -1.79 | 2 | ok |
+| R3 tail_light_up | 25.81 | 27.6 | -1.79 | 2 | ok |
+| L3 helmet_x_in | 34.73 | 36.7 | -1.97 | 2 | ok |
+| R3 helmet_x_in | 34.73 | 36.7 | -1.97 | 2 | ok |
+| L3 helmet_up | 48.42 | 47.3 | 1.12 | 2 | ok |
+| R3 helmet_up | 48.42 | 47.3 | 1.12 | 2 | ok |
+| L3 helmet_part_x_in | 38.17 | 36.7 | 1.47 | 2 | ok |
+| R3 helmet_part_x_in | 38.17 | 36.7 | 1.47 | 2 | ok |
+| L3 helmet_part_up | 48.58 | 47.3 | 1.28 | 2 | ok |
+| R3 helmet_part_up | 48.58 | 47.3 | 1.28 | 2 | ok |
 | C0 band_helmet_end | 8 | 7 | 1 | 2 | ok |
-| C0 band_torso_end | 30 | 31 | -1 | 2 | ok |
-| C0 band_tyre_start | 40 | 41 | -1 | 2 | ok |
+| C0 band_torso_end | 29 | 31 | -2 | 2 | ok |
+| C0 band_tyre_start | 41 | 41 | 0 | 2 | ok |
 | C0 w_helmet | 14 | 13 | 1 | 2 | ok |
 | C0 w_shoulders | 24 | 24 | 0 | 2 | ok |
 | C0 w_elbows | 32 | 31 | 1 | 2 | ok |
 | C0 w_hands | 32 | 30 | 2 | 2 | ok |
 | C0 w_tail_unit | 22 | 21 | 1 | 2 | ok |
-| C0 w_with_knees | 30 | 30 | 0 | 2 | ok |
+| C0 w_with_knees | 32 | 30 | 2 | 2 | ok |
 | C0 w_tyre | 12 | 12 | 0 | 2 | ok |
 | C0 tail_light_w | 8 | 8 | 0 | 2 | ok |
-| C0 tail_light_h | 5 | 4 | 1 | 2 | ok |
+| C0 tail_light_h | 4 | 4 | 0 | 2 | ok |
+| C0 w_lower_legs | 32 | 32 | 0 | 2 | ok |
+| C0 boot_sole_row | 49 | 50 | -1 | 2 | ok |
 | C0 holes | 0 | 0 | None | 0 | ok |
 | L1 holes | 0 | 0 | None | 0 | ok |
 | L2 holes | 1:7px | 1:>=2px | None | 0 | ok |
-| L3 holes | 1:8px | 1:>=2px | None | 0 | ok |
+| L3 holes | 1:9px | 1:>=2px | None | 0 | ok |
 | R1 holes | 0 | 0 | None | 0 | ok |
-| R2 holes | 1:6px | 1:>=2px | None | 0 | ok |
-| R3 holes | 1:6px | 1:>=2px | None | 0 | ok |
-| L1 tail_sweep | 3.35 | 0.0 | 3.35 | 4 | ok |
-| L2 tail_sweep | -0.03 | 0.0 | -0.03 | 4 | ok |
-| L3 tail_sweep | -0.31 | 0.0 | -0.31 | 4 | ok |
-| R1 tail_sweep | 3.35 | 0.0 | 3.35 | 4 | ok |
-| R2 tail_sweep | -0.03 | 0.0 | -0.03 | 4 | ok |
-| R3 tail_sweep | -0.31 | 0.0 | -0.31 | 4 | ok |
-
-## Waivers
-
-- **L3 helmet_x_in**: top-8-row figure at full lean: the outside glove on its grip (bike frame (-0.25, 1.10, 0.85), bike rolled 43 deg) and the outside arm over the tank reach 51 px up (R3 rows 3-7 from the top are 29-33 px wide), inside the 8-row window below the helmet top (54 px up), so that window is not only helmet; the figure measures 31.4 against 36.7; helmet_part_x_in (the helmet's own pixels, same target) is gated and passes
-- **R3 helmet_x_in**: as L3 helmet_x_in
+| R2 holes | 1:8px | 1:>=2px | None | 0 | ok |
+| R3 holes | 1:9px | 1:>=2px | None | 0 | ok |
+| L1 spine_in | 2.06 | >=1 | None | 0 | ok |
+| L2 spine_in | 2.19 | >=1 | None | 0 | ok |
+| L3 spine_in | 3.2 | >=1 | None | 0 | ok |
+| R1 spine_in | 2.06 | >=1 | None | 0 | ok |
+| R2 spine_in | 1.96 | >=1 | None | 0 | ok |
+| R3 spine_in | 3.2 | >=1 | None | 0 | ok |
+| L1 tail_sweep | 3.65 | 0.0 | 3.65 | 4 | ok |
+| L2 tail_sweep | 0.81 | 0.0 | 0.81 | 4 | ok |
+| L3 tail_sweep | 0.31 | 0.0 | 0.31 | 4 | ok |
+| R1 tail_sweep | 3.72 | 0.0 | 3.72 | 4 | ok |
+| R2 tail_sweep | 0.78 | 0.0 | 0.78 | 4 | ok |
+| R3 tail_sweep | 0.31 | 0.0 | 0.31 | 4 | ok |
 
 Camera proof (sprite camera, measured on the render): a 1 m vertical pole on the anchor is 46.50 px tall (want 46.45), a 1 m line on the road pointing forward 8.25 px (want 8.19), both with their foot at row 77.62.
+
+## Crash frames
+
+Rider alone `crash_rider_1..8` and bike alone `crash_bike_1..6` per skin (full, @2, @4), posed in `sprite_config.json` `crash` (free rider poses: whole-body turn, spine, head, hand and foot targets; limb lengths from dims.json). Measured by `tools/render_riders.py`:
+
+- lying rider box (crash_rider_8, full size, w x h px; target 65 x 31 +-6): {'player': [68, 33], 'r1': [68, 33], 'r2': [68, 33], 'r3': [68, 33], 'r4': [68, 33], 'r5': [68, 33], 'r6': [68, 33]}
+- silhouette change between consecutive poses (share of differing pixels, anchored bottom-centre), player full / @2:
+  - rider full: rider_1>2 0.69, rider_2>3 0.72, rider_3>4 0.70, rider_4>5 0.64, rider_5>6 0.55, rider_6>7 0.68, rider_7>8 0.66
+  - rider @2: rider_1>2 0.66, rider_2>3 0.62, rider_3>4 0.67, rider_4>5 0.59, rider_5>6 0.50, rider_6>7 0.64, rider_7>8 0.62
+  - bike full: bike_1>2 0.88, bike_2>3 0.79, bike_3>4 0.72, bike_4>5 0.79, bike_5>6 0.46
+  - bike @2: bike_1>2 0.86, bike_2>3 0.77, bike_3>4 0.68, bike_4>5 0.77, bike_5>6 0.44

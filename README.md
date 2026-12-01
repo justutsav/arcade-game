@@ -6,18 +6,19 @@ no dependencies. All art in this repository is original.
 
 This repository is the design reference and playable demo for a 3-D motorcycle racing game that is in development.
 
-## Status: draft v2
+## Status: after draft v2
 
 | Part | State |
 |---|---|
 | Engine (road, sprites, handling, AI riders, HUD, game flow, autoplay) | works; curves, hills, pace and lean timing are tuned to the measured figures (`reference/07-match-report.md`) |
 | Three courses with top-down maps | done (`assets/maps/`), rewritten since v1 with harder bends and real hills |
 | Roadside objects, gates, backgrounds for the three themes | done |
-| Rider and bike sprites | **work in progress**: all 7 riders, lean frames, side views, small sizes, shadows and a turning tyre exist, but the art is still being corrected against the owner's review (`design/feedback-v1.md`; open: legs sit too high in the upright frame, lower half too narrow) |
+| Rider and bike sprites | **work in progress**: all 7 riders with lean frames, rear three-quarter side views, small sizes, shadows and a turning tyre. Open points from the owner's review (`design/feedback-v1.md`): at lean the inside boot does not reach the road line yet |
+| Crash | works: thrown and slide crashes (triggers, speed law, rider and bike as two sprites, restart), also relayed over LAN; timing follows `reference/08-crash.md`. Crash art is a first version: the turn in the air and the first two bike poses still need work |
 | LAN play | done and tested: server (`server/`) and browser lobby/client (`demo/js/net.js`); up to 7 players |
 | Demo videos | not recorded yet |
 
-Tags: `v1` (first draft, placeholder rider), `v2` (this state).
+Tags: `v1` (first draft, placeholder rider), `v2` (LAN play, tuned courses). `main` is ahead of `v2` with the crash work.
 
 ## Run it
 
@@ -25,7 +26,8 @@ Tags: `v1` (first draft, placeholder rider), `v2` (this state).
   `python3 -m http.server 8765` then <http://127.0.0.1:8765/demo/index.html?autoplay=1>
 - Keys: arrows or WASD steer, accelerate and brake; Shift or Space boost (above 270 km/h); Enter start;
   1-3 choose course; P pause; G proportion guides.
-- URL parameters: `course=<id>`, `autoplay=1`, `seed=<int>`, `rider=<skin>`, `debug=1`, `capture=1`.
+- URL parameters: `course=<id>`, `autoplay=1`, `seed=<int>`, `rider=<skin>`, `debug=1`, `capture=1`,
+  `crashat=<seconds>` (autoplay forces one crash at that race time).
 - Asset viewer: `demo/gallery.html`. Sprite showcase: `demo/showcase.html`.
 - LAN play: `./run.sh` on one machine (needs Node 20, no packages), then everyone opens the printed
   `http://<host ip>:8080/` address. Details: `server/README.md`.

@@ -217,9 +217,10 @@ def fake_server(browser, base):
     zb = p.js(cy)
     check(zb - za < 0.5, "D9 silent rider stops: moved %.2f m between 1.0 and 1.5 s without messages" % (zb - za))
 
-    # D4: name tags only near, and never on top of each other.
+    # D4: name tags only near, and never on top of each other. The riders keep the local rider's speed: running into a
+    # standing rider at 80 km/h or more is a crash now (CONTRACT.md 7), which would carry the camera past them.
     p.js("""() => { const L = game.local;
-      const add = (dz, x, name) => game.riders.push({ skin: 'r2', kind: 'remote', z: L.z + dz, x, v: 0, lean: 0,
+      const add = (dz, x, name) => game.riders.push({ skin: 'r2', kind: 'remote', z: L.z + dz, x, v: L.v, lean: 0,
         brake: false, name, tz: L.z + dz, tx: x });
       [-2.1, -0.7, 0.7, 2.1].forEach((x, k) => add(4, x, 'GRID' + k + 'XX'));
       [80, 120, 200].forEach(dz => add(dz, 0, 'FAR' + dz)); }""")
@@ -300,6 +301,24 @@ def run(browser, base):
         check(p.riders("local")[0]["skin"] == p.skin, "%s rides its own skin %s" % (p.name, p.skin))
     n_ai = len(A.riders("ai"))
     check(n_ai > 0 and all(len(p.riders("ai")) == 0 for p in (B, C)), "only the host simulates AI (%d riders)" % n_ai)
+
+    # Crash (CONTRACT.md 8.2): C crashes; A and B see its crash value rise and draw its rider and bike as two sprites
+    # (drawn once with the view moved to the crash, since the riders have spread out by then).
+    time.sleep(1)
+    C.js("demo.crash('thrown')")
+    remote_c = "n => game.riders.find(o => o.kind === 'remote' && o.name === n)"
+    crash_of = "n => ((%s)(n) || {}).crash || 0" % remote_c
+    drawn = ("n => { const r = (%s)(n), v = Object.assign({}, game, { local: Object.assign({}, game.local, "
+             "{ z: r.crash_z0 + 1, x: r.crash_x0 }) }); Render.draw(v); "
+             "return Render.crashes.filter(c => c.skin === r.skin).map(c => c.part).sort(); }" % remote_c)
+    for p in (A, B):
+        p.page.wait_for_function("n => ((%s)(n) || {}).crash > 0" % remote_c, arg=C.name, timeout=3000)
+        c0 = p.js(crash_of, C.name)
+        time.sleep(0.5)
+        c1 = p.js(crash_of, C.name)
+        parts = p.js(drawn, C.name)
+        check(0 < c0 < c1 and parts == ["bike", "rider"],
+              "%s sees %s crash: crash %d -> %d in 0.5 s, sprites drawn %s" % (p.name, C.name, c0, c1, parts))
 
     # Late joiner: told to wait, joins by itself when the lobby returns.
     time.sleep(3)

@@ -5,8 +5,8 @@
 
 Reads the build tree of tools/render_riders.py (DIR/frames/<skin>/full/<frame>.png and the raw
 colour + part-id renders in DIR/raw). Prints "ours / target / diff" for every target and exits 1
-when a figure is outside tolerance (2 px for boxes, bands and the tail-light size, 3 px for the
-tail-light and helmet points), unless sprite_config.json 'gate_waivers' names it with a reason.
+when a figure is outside tolerance (poses.json tolerance_px for every figure), unless sprite_config.json
+'gate_waivers' names it with a reason.
 
 Definitions (screen pixels at the full size; anchor (ax, ay) = contact line x and the outline
 row under the tyre, from render_info.json):
@@ -20,14 +20,19 @@ row under the tyre, from render_info.json):
   outside hand) stands higher than the helmet.
 - tail_sweep (lean frames): tail_light_x_in - contact_shift_px (poses.json), i.e. the tail light's x when the
   game draws the frame with its contact shift, against the upright frame's tail_light_x_in; tolerance 4 px.
+- spine_in (owner's point 6, steps 1-3): helmet part centroid x_in minus hump part centroid x_in: the visible
+  centre line (helmet over the upper back) must tilt INTO the bend by at least SPINE_MIN_PX.
 - holes (owner's points 9, 11, 13): transparent regions not connected to the canvas edge (4-neighbour). Steps 0-1
   must have none; steps 2-3 exactly one, the road strip between the inside leg and the bike: leg_gap_px = its
   widest row run (transparent pixels, after the outline), at least LEG_GAP_MIN_PX; leg_gap_rows = its height.
 - upright bands (rows counted from the top opaque row): helmet ends on the last row with helmet
   pixels; torso and arms end on the last row with torso / hump / pelvis / arm pixels; the tyre
   band starts on the first row with rear-tyre pixels. Widths: helmet, torso ("elbows"), tail
-  ("with knees") and tyre = widest opaque row inside the band; shoulders, hands and tail unit =
-  span of the shoulder / glove / tail parts + 2 outline px.
+  ("with knees") = widest opaque row inside the band; shoulders, hands, tail unit and tyre = span of the
+  shoulder / glove / tail / rear-tyre parts + 2 outline px.
+- upright legs (poses.json upright_legs, owner's points 12 and 15): w_lower_legs = widest opaque row in the
+  lower-leg rows (boots beside the tyre), target 2 x the outer distance + 1; boot_sole_row = last row with
+  boot pixels.
 """
 import argparse
 import json
@@ -48,6 +53,7 @@ TORSO_PARTS = ("torso", "hump", "pelvis", "shoulder", "upper_arm", "elbow", "for
 TAIL_PARTS = ("tail_unit", "tail_horn", "tail_hump", "tail_fin")
 SWEEP_TOL_PX = 4  # lean sweep: tail light x minus the contact shift, against the upright frame (lead's brief)
 LEG_GAP_MIN_PX = 2  # owner's point 11: the road strip between the inside leg and the bike at steps 2-3
+SPINE_MIN_PX = 1  # owner's point 6: helmet at least this far inside the upper back at steps 1-3 (lead's critic, M3)
 
 
 def holes(a):
@@ -76,6 +82,16 @@ def holes(a):
     return sorted(out, reverse=True)
 
 
+def holes_problem(name, a):
+    """Owner's points 9, 11, 13 for one rear-view lean frame: None when it has the openings it should."""
+    hs = holes(a)
+    if int(name.removesuffix("_b")[-1]) < 2:
+        return None if not hs else f"{len(hs)} opening(s) {hs}, want none"
+    if len(hs) != 1 or hs[0][1] < LEG_GAP_MIN_PX:
+        return f"openings {hs}, want exactly the leg gap (widest row >= {LEG_GAP_MIN_PX} px)"
+    return None
+
+
 def _centroid(mask, ax, ay, side):
     ys, xs = np.nonzero(mask)
     return round(side * (xs.mean() + 0.5 - ax), 2), round(ay - ys.mean(), 2)
@@ -86,9 +102,10 @@ def _span(mask):
     return int(xs.max() - xs.min() + 1) if len(xs) else 0
 
 
-def frame_figures(a, ptype, anchor, side, upright):
+def frame_figures(a, ptype, anchor, side, upright, legs=None):
     """a: final RGBA sprite; ptype: (H, W) array of part type names ('' = none); anchor (ax, ay);
-    side: +1 when the inside of the turn is screen right. Returns {figure: value}."""
+    side: +1 when the inside of the turn is screen right; legs: poses.json upright_legs (upright frame).
+    Returns {figure: value}."""
     ax, ay = anchor
     mask = a[..., 3] == 255
     ys, xs = np.nonzero(mask)
@@ -111,6 +128,9 @@ def frame_figures(a, ptype, anchor, side, upright):
         hys = np.nonzero(hm.any(1))[0]
         top8h = hm & (np.arange(hm.shape[0])[:, None] < hys.min() + 8)
         f["helmet_part_x_in"], f["helmet_part_up"] = _centroid(top8h, ax, ay, side)
+        hu = ptype == "hump"
+        if hu.any() and not upright:
+            f["spine_in"] = round(_centroid(hm, ax, ay, side)[0] - _centroid(hu, ax, ay, side)[0], 2)
     if upright:
         def last_row(parts):
             r = np.nonzero(np.isin(ptype, parts).any(1))[0]
@@ -127,7 +147,12 @@ def frame_figures(a, ptype, anchor, side, upright):
                   "w_shoulders": _span(ptype == "shoulder") + 2, "w_hands": _span(ptype == "glove") + 2,
                   "w_tail_unit": _span(np.isin(ptype, TAIL_PARTS)) + 2,
                   "w_with_knees": widest(t_end + 1, y_start - 1) if y_start - 1 > t_end else 0,
-                  "w_tyre": widest(y_start, bottom)})
+                  "w_tyre": _span(ptype == "rear_tyre") + 2})
+        if legs is not None:
+            r0, r1 = legs["lower_leg_and_boot_rows_from_top"]
+            f["w_lower_legs"] = widest(top + r0, top + r1)
+            boot = np.nonzero((ptype == "boot").any(1))[0]
+            f["boot_sole_row"] = int(boot.max()) - top if len(boot) else None
     return f
 
 
@@ -140,9 +165,9 @@ def targets(poses):
         i = s["step"]
         out[(i, "box_w")] = (s["bbox_w"], tol)
         out[(i, "box_h")] = (s["bbox_h"], tol)
-        out[(i, "tail_light_x_in")], out[(i, "tail_light_up")] = (s["tail_light"][0], 3), (s["tail_light"][1], 3)
-        out[(i, "helmet_x_in")], out[(i, "helmet_up")] = (s["helmet"][0], 3), (s["helmet"][1], 3)
-        out[(i, "helmet_part_x_in")], out[(i, "helmet_part_up")] = (s["helmet"][0], 3), (s["helmet"][1], 3)
+        out[(i, "tail_light_x_in")], out[(i, "tail_light_up")] = (s["tail_light"][0], tol), (s["tail_light"][1], tol)
+        out[(i, "helmet_x_in")], out[(i, "helmet_up")] = (s["helmet"][0], tol), (s["helmet"][1], tol)
+        out[(i, "helmet_part_x_in")], out[(i, "helmet_part_up")] = (s["helmet"][0], tol), (s["helmet"][1], tol)
     bands = {b["part"]: b for b in t["upright_bands_rows_from_top"]}
     out[(0, "band_helmet_end")] = (bands["helmet"]["rows"][1], tol)
     out[(0, "band_torso_end")] = (bands["torso and arms"]["rows"][1], tol)
@@ -154,6 +179,9 @@ def targets(poses):
     out[(0, "w_tail_unit")], out[(0, "w_with_knees")] = (w["tail_unit"], tol), (w["with_knees"], tol)
     out[(0, "w_tyre")] = (bands["rear tyre"]["width_px"], tol)
     out[(0, "tail_light_w")], out[(0, "tail_light_h")] = (t["tail_light_px"][0], tol), (t["tail_light_px"][1], tol)
+    legs = t["upright_legs"]
+    out[(0, "w_lower_legs")] = (round(2 * legs["lower_leg_distance_from_centre_px"][1] + 1), tol)
+    out[(0, "boot_sole_row")] = (legs["boot_sole_row_from_top"], tol)
     return out
 
 
@@ -189,6 +217,17 @@ def gate(figs, poses, waivers):
         if status == "FAIL":
             failed.append(label)
         rows.append((label, shown, f"{want}" + (f":>={LEG_GAP_MIN_PX}px" if want else ""), None, 0, status))
+    # centre line into the bend (owner's point 6): helmet inside the upper back at steps 1-3
+    for n in sorted(figs):
+        if int(n[-1]) == 0:
+            continue
+        label = f"{n[5:]} spine_in"
+        ours = figs[n].get("spine_in")
+        ok = ours is not None and ours >= SPINE_MIN_PX
+        status = "ok" if ok else ("WAIVED" if label in waivers else "FAIL")
+        if status == "FAIL":
+            failed.append(label)
+        rows.append((label, ours, f">={SPINE_MIN_PX}", None, 0, status))
     # lean sweep (owner's point 9): drawn with its contact shift (CONTRACT 3.1), the tail light of every
     # lean frame stays on the upright frame's vertical line within SWEEP_TOL_PX
     shifts = poses["targets"]["steps"]
@@ -232,17 +271,19 @@ def measure_skin(work, skin="player"):
     with open(os.path.join(work, "raw", "render_info.json")) as f:
         info = json.load(f)
     full = next(s for s in info["sizes"] if s["name"] == "full")
+    with open(POSES) as f:
+        legs = json.load(f)["targets"]["upright_legs"]
     figs = {}
     for fr in info["skins"][skin]["frames"]:
         n = fr["name"]
-        if "#" in n:  # side views have no targets
+        if "#" in n or fr.get("crash"):  # side views and crash frames have no targets
             continue
         a = np.asarray(Image.open(os.path.join(work, "frames", skin, "full", n + ".png")).convert("RGBA"))
         pt = part_type_map(work, info, skin, n)
         body = (a[..., 3] == 255) & ~(a[..., :3] == px.parse_hex_list(info["outline"])[0]).all(2)
         pt = np.where(body, pt, "")
         side = -1 if n.startswith("lean_L") else 1
-        figs[n] = frame_figures(a, pt, full["anchor_px"], side, fr["pose"]["roll_deg"] == 0)
+        figs[n] = frame_figures(a, pt, full["anchor_px"], side, fr["pose"]["roll_deg"] == 0, legs)
     return figs
 
 

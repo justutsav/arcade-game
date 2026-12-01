@@ -3,7 +3,7 @@
   'use strict';
   const V = window.Viewer, G = V.G, P = V.P, POSE = V.POSE;
   const main = document.getElementById('main');
-  const S = { speed: 1, brake: false, shadow: true, theme: P.themes[0].id, skin: 'player', tick: 0 };
+  const S = { speed: 1, brake: false, shadow: true, theme: P.themes[0].id, skin: 'player', tick: 0, vframe: 'lean_C0', turn: false, kmh: 100, tz: 0, crash: { kind: 'thrown', t0: null } };
   const redraw = [], anim = [];
   const reg = fn => { fn(); redraw.push(fn); };
 
@@ -40,7 +40,7 @@
   const brake = h('input', { type: 'checkbox', onchange: () => { S.brake = brake.checked; redraw.forEach(f => f()); } });
   const shadow = h('input', { type: 'checkbox', checked: true, onchange: () => { S.shadow = shadow.checked; redraw.forEach(f => f()); } });
   const themeSel = h('select', { onchange: () => { S.theme = themeSel.value; } }, P.themes.map(t => h('option', { value: t.id }, t.name)));
-  const skinSel = h('select', { onchange: () => { S.skin = skinSel.value; } }, V.skins.map(s => h('option', { value: s.id }, `${s.name} (${s.id})`)));
+  const skinSel = h('select', { onchange: () => { S.skin = skinSel.value; redraw.forEach(f => f()); } }, V.skins.map(s => h('option', { value: s.id }, `${s.name} (${s.id})`)));
   ctl.append(h('label', {}, 'Speed', speed, speedOut), h('label', {}, brake, 'Brake light'), h('label', {}, shadow, 'Shadow'),
     h('label', {}, 'Stage road', themeSel), h('label', {}, 'Stage rider', skinSel));
 
@@ -130,12 +130,115 @@
         'The road colours are the chosen theme\'s; the tyre swings to the outside of the turn by the contact shift. The speed slider scales the sweep and the road.'),
       h('div', { className: 'flow' }, h('div', {}, stage, info), side));
 
+    sideViews(sec);
     V.skins.forEach(s => {
       const body = [h('h3', {}, skinTitle(s)), cells(U, s.id, frames, 4)];
       sec.append(s.id === 'player'
         ? h('div', { className: 'flow' }, h('div', {}, body), h('div', { className: 'card' }, targetTable()))
         : h('div', {}, body));
     });
+  }
+
+  // ---- side views and the turning tyre (CONTRACT 3.1) ---------------------------------------------------------------
+  // The 5 views of the chosen rider and lean frame side by side at 4x, with their shadows, at full size, @2 and @4.
+  // The tyre toggle swaps in the pattern-B overlay fx/tread_<frame>[#y][@n] while floor(z / tread_phase_m) is odd.
+  function sideViews(sec) {
+    const phase = G.road.player.tread_phase_m, sizes = [['', 'full size', null], ['@2', '@2 (half size)', V.PPM / 2], ['@4', '@4 (quarter size)', V.PPM / 4]];
+    const fsel = h('select', { value: S.vframe, onchange: () => { S.vframe = fsel.value; build(); } }, frames.map(f => h('option', { value: f }, shortName(f))));
+    fsel.value = S.vframe;
+    const turn = h('input', { type: 'checkbox', onchange: () => { S.turn = turn.checked; } });
+    const kmhOut = h('span', {}), kmh = h('input', { type: 'range', min: 0, max: 300, step: 5, value: S.kmh, oninput: () => { S.kmh = +kmh.value; } });
+    const info = h('p', { className: 'note' }), warnings = h('p', { className: 'note warn' });
+    sec.append(h('h3', {}, 'Side views and turning tyre'),
+      h('p', { className: 'intro' }, 'The chosen rider (header) at the chosen lean frame, seen from -40, -20, 0, 20 and 40 degrees (positive = the bike\'s left side shows), with the shadow of each view. ' +
+        `With "tyre turning" on, the pattern-B overlay (fx/tread_*) is drawn over the tyre whenever floor(z / ${phase} m) is odd, z running at the speed below, so the tyre alternates. Off = pattern A only.`),
+      h('div', { className: 'row', style: 'display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;margin:6px 0' },
+        h('label', {}, 'Lean frame ', fsel), h('label', {}, turn, ' tyre turning'), h('label', {}, 'Rider speed ', kmh, ' ', kmhOut)), info, warnings);
+    const holder = h('div', {});
+    let rows = [];
+    sec.append(holder);
+    function build() { // the crop follows the chosen frame so that the 5 views fit side by side
+      holder.replaceChildren();
+      rows = sizes.map(([suffix, label, ppm]) => {
+        const vk = v => (v ? '#y' + v : '');
+        const keys = V.skins.flatMap(sk => V.VIEWS.map(v => `${sk.id}/${S.vframe}${vk(v)}${suffix}`));
+        if (!suffix) keys.push(...V.VIEWS.map(v => `fx/shadow_${S.vframe}${vk(v)}`));
+        const u = V.union(keys), box = u && (suffix ? { l: u.l - 12, t: u.t - 12, w: u.w + 24, h: u.h + 24 } : { l: u.l - 1, t: u.t - 1, w: u.w + 2, h: u.h + 2 });
+        if (!box) { holder.append(h('h4', {}, label), note(`Missing: no ${suffix || 'full-size'} frames in the atlas yet.`)); return null; }
+        const row = h('div', { className: 'cells', style: 'flex-wrap:nowrap;overflow-x:auto' }), cells = [];
+        for (const v of V.VIEWS) {
+          const c = pix(box.w, box.h, 4), cap = h('figcaption', {});
+          row.append(h('figure', {}, c, cap)); cells.push({ v, c, cap });
+        }
+        holder.append(h('h4', {}, `${label} at 4x`), row);
+        return { suffix, ppm, box, cells };
+      }).filter(Boolean);
+    }
+    build();
+    anim.push((tick, dt) => {
+      S.tz += S.kmh / 3.6 / 60 * dt;
+      const vf = S.vframe, B = S.turn && V.treadB(S.tz), ms = S.kmh / 3.6, miss = new Set();
+      kmhOut.textContent = `${S.kmh} km/h`;
+      info.textContent = `${S.kmh} km/h = ${fmt(ms, 2)} m/s (computed): pattern ${B ? 'B (overlay on)' : 'A'}, z = ${fmt(S.tz % 1000, 1)} m, ` +
+        (ms ? `one pattern lasts ${fmt(phase / ms * 60, 1)} ticks (computed: ${phase} m / speed x 60).` : 'the bike stands still, so the tyre does not turn.');
+      for (const r of rows) for (const { v, c, cap } of r.cells) {
+        const x = c.getContext('2d'), key = `${S.skin}/${vf}${v ? '#y' + v : ''}${r.suffix}`, here = !!V.find(key);
+        x.clearRect(0, 0, c.width, c.height);
+        V.rider(x, { skin: S.skin, frame: vf, view: v, brake: false, shadow: S.shadow, sx: -r.box.l + 0.5, sy: -r.box.t + 1, ppm: r.ppm, variant: r.suffix, shift: false, tread: B });
+        if (!here) miss.add(key);
+        cap.textContent = v === 0 ? 'rear (0)' : `#y${v}` + (here ? '' : ' not built yet');
+        if (B && !V.find(`fx/tread_${vf}${v ? '#y' + v : ''}${r.suffix}`)) miss.add(`fx/tread_${vf}${v ? '#y' + v : ''}${r.suffix}`);
+      }
+      warnings.textContent = miss.size ? `Not built yet (a plain frame is drawn instead): ${[...miss].slice(0, 6).join(', ')}${miss.size > 6 ? ' and ' + (miss.size - 6) + ' more' : ''}` : '';
+    });
+  }
+
+  // ---- crash (CONTRACT 3.1 "Crash frames", 7 "Crash state"; timing from road.json) -------------------------------------
+  function crash() {
+    const C = G.road.crash, sec = section('crash', 'Crash', 'The rider and the bike come apart and are drawn as two sprites. Anchor: bottom row, centre column (the engine lifts airborne sprites).');
+    const A = V.atlas.riders;
+    if (!C) return sec.append(note('road.json has no crash block yet.'));
+    if (!A || !A.img) return sec.append(note('Rider atlas is missing: not built yet, nothing to show.'));
+    for (const [title, prefix, n] of [['Rider poses', 'crash_rider_', C.rider_poses], ['Bike poses', 'crash_bike_', C.bike_poses]]) {
+      for (const suffix of ['', '@2', '@4']) {
+        const nums = Array.from({ length: n }, (_, i) => i + 1), keys = V.skins.flatMap(sk => nums.map(i => `${sk.id}/${prefix}${i}${suffix}`));
+        sec.append(h('h3', {}, `${title} 1-${n}${suffix ? ', ' + suffix : ', full size'} at 4x`));
+        const u = V.union(keys);
+        if (!u) { sec.append(note(`${title}${suffix}: not built yet (no ${prefix}* frames in the atlas).`)); continue; }
+        const box = { l: u.l - 1, t: u.t - 1, w: u.w + 2, h: u.h + 2 }, row = h('div', { className: 'cells' });
+        for (const i of nums) {
+          const c = pix(box.w, box.h, 4), cap = h('figcaption', {});
+          row.append(h('figure', {}, c, cap));
+          reg(() => {
+            const key = `${S.skin}/${prefix}${i}${suffix}`, x = c.getContext('2d'), here = !!V.find(key);
+            x.clearRect(0, 0, c.width, c.height);
+            x.fillStyle = '#8a84a0'; x.fillRect(0, -box.t, c.width, 1); // ground line under the anchor row
+            if (here) V.draw(x, key, -box.l + 0.5, -box.t + 1, null);
+            cap.textContent = `${prefix.replace('crash_', '').replace('_', ' ')}${i}${here ? '' : ': not built yet'}`;
+            cap.className = here ? '' : 'warn';
+          });
+        }
+        sec.append(row);
+      }
+    }
+    // the play strip
+    const strip = pix(320, 200, 3), sx = strip.getContext('2d'), info = h('p', { className: 'note' }), warn = h('p', { className: 'note warn' });
+    const play = kind => { S.crash = { kind, t0: S.tick }; };
+    const v0 = 200;
+    anim.push(tick => {
+      const k = S.crash.kind, total = V.crashTotal(k);
+      const t = S.crash.t0 == null ? 1 : Math.min(total, Math.floor(tick - S.crash.t0) + 1);
+      const r = V.crashStrip(sx, S.theme, S.skin, k, t, { x: 0, y: 0, w: 320, h: 200 });
+      const v = t < C.stop_ticks ? v0 * Math.pow(1 - t / C.stop_ticks, C.stop_exponent) : 0;
+      info.textContent = `${k} crash: tick ${t} of ${total}, ${r.phase}; speed ${fmt(v, 0)} km/h (modelled: ${v0} km/h at impact, v0 x (1 - t / ${C.stop_ticks}) ^ ${C.stop_exponent}). ` +
+        'The strip is the viewer\'s own side-scroll layout, not the engine camera; the pan back to the road centre in the last ' + C[k].return_ticks + ' ticks is not drawn.';
+      warn.textContent = r.missing.length ? 'Not built yet: ' + r.missing.join(', ') : '';
+    });
+    sec.append(h('h3', {}, 'Play a crash'),
+      h('p', { className: 'intro' }, `Chosen rider and road from the header. Thrown: ${C.thrown.airborne_ticks} ticks airborne, rider rests at tick ${C.thrown.rider_rest_tick}, bike at ${C.thrown.bike_rest_tick}, ${C.thrown.total_ticks} in all. ` +
+        `Slide: ${C.slide.wobble_ticks} wobble, ${C.slide.fall_ticks} fall, ${C.slide.slide_ticks} slide, ${C.slide.total_ticks} in all. The speed slider scales playback.`),
+      h('div', { style: 'display:flex;gap:10px;margin:6px 0' }, h('button', { onclick: () => play('thrown') }, 'play thrown crash'), h('button', { onclick: () => play('slide') }, 'play slide crash')),
+      strip, info, warn);
   }
 
   function lineup() {
@@ -257,29 +360,36 @@
 
   // ---- section 7: atlas index (every key of both atlases) -----------------------------------------------------------
   function atlasIndex() {
-    const sec = section('atlas', 'Atlas index', 'Every frame key of both atlases, drawn from the sheet at 1x, with its rectangle, anchor and px/m.');
+    const sec = section('atlas', 'Atlas index', 'Every frame key of both atlases, drawn from the sheet at 1x, with its rectangle, anchor and px/m. Collapsed: open a list to build it (the rider atlas has over a thousand keys).');
     for (const [name, a] of Object.entries(V.atlas)) {
       if (!a) { sec.append(h('h3', {}, name), note(`assets/sheets/${name}.json is missing.`)); continue; }
-      const keys = Object.keys(a.frames), rows = keys.map(k => {
-        const f = a.frames[k], c = h('canvas', { width: f.w, height: f.h, className: 'pix' });
-        if (a.img) c.getContext('2d').drawImage(a.img, f.x, f.y, f.w, f.h, 0, 0, f.w, f.h);
-        return h('tr', { 'data-key': k }, h('td', {}, c), h('td', {}, k), h('td', { className: 'num' }, `${f.x}, ${f.y}, ${f.w} x ${f.h}`),
-          h('td', { className: 'num' }, `${f.ax}, ${f.ay}`), h('td', { className: 'num' }, f.ppm));
+      const keys = Object.keys(a.frames), box = h('div', {});
+      const det = h('details', { id: 'atlas-details-' + name }, h('summary', {}, `${name}: ${keys.length} frames`), box);
+      det.addEventListener('toggle', () => { // built on first open
+        if (!det.open || box.firstChild) return;
+        const rows = keys.map(k => {
+          const f = a.frames[k], c = h('canvas', { width: f.w, height: f.h, className: 'pix' });
+          if (a.img) c.getContext('2d').drawImage(a.img, f.x, f.y, f.w, f.h, 0, 0, f.w, f.h);
+          return h('tr', { 'data-key': k }, h('td', {}, c), h('td', {}, k), h('td', { className: 'num' }, `${f.x}, ${f.y}, ${f.w} x ${f.h}`),
+            h('td', { className: 'num' }, `${f.ax}, ${f.ay}`), h('td', { className: 'num' }, f.ppm));
+        });
+        box.append(a.img ? null : note(`assets/sheets/${name}.png is missing.`),
+          h('table', { id: 'atlas-' + name }, h('tr', {}, ['Frame', 'Key', 'x, y, size', 'Anchor', 'px/m'].map(t => h('th', {}, t))), rows));
       });
-      sec.append(h('h3', {}, `${name}: ${keys.length} frames`), a.img ? null : note(`assets/sheets/${name}.png is missing.`),
-        h('table', { id: 'atlas-' + name }, h('tr', {}, ['Frame', 'Key', 'x, y, size', 'Anchor', 'px/m'].map(t => h('th', {}, t))), rows));
+      sec.append(det);
     }
   }
 
   // ---- go ---------------------------------------------------------------------------------------------------------------
   (async function () {
     await V.init();
-    riders(); lineup(); roadside(); await roads(); await maps(); palette(); atlasIndex();
+    riders(); crash(); lineup(); roadside(); await roads(); await maps(); palette(); atlasIndex();
     let last = 0;
     (function frame(ts) {
-      S.tick += last ? Math.min(0.1, (ts - last) / 1000) * 60 * S.speed : 0;
+      const dtk = last ? Math.min(0.1, (ts - last) / 1000) * 60 * S.speed : 0;
+      S.tick += dtk;
       last = ts;
-      anim.forEach(f => f(S.tick));
+      anim.forEach(f => f(S.tick, dtk));
       requestAnimationFrame(frame);
     })(0);
   })().catch(e => { main.prepend(h('p', { className: 'bad' }, 'The gallery stopped: ' + e.message)); console.error(e); });

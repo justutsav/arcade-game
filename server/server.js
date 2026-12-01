@@ -265,6 +265,13 @@ function riderFields(m) {
   return { z: m.z, x: m.x, v: m.v, lean: m.lean };
 }
 
+// Optional crash fields of a state message (CONTRACT.md 8.2): {} when absent, null when any is wrong.
+function crashFields(m) {
+  if (m.crash === undefined && m.ck === undefined && m.cv === undefined) return {};
+  if (!Number.isInteger(m.crash) || m.crash < 1 || m.crash > 600 || (m.ck !== 0 && m.ck !== 1) || !inRange(m.cv, 0, 120)) return null;
+  return { crash: m.crash, ck: m.ck, cv: m.cv };
+}
+
 function cleanName(n) {
   const s = typeof n === 'string' ? n.replace(/[^A-Za-z0-9 _-]/g, '').trim().slice(0, 12).trim() : '';
   return s || 'RIDER';
@@ -405,9 +412,9 @@ const HANDLERS = new Map(Object.entries({
   },
   state(c, m, p) {
     if (!p || room.phase !== 'race') return true; // late or early packets are normal: ignore quietly
-    const f = riderFields(m);
-    if (!f || (m.brake !== 0 && m.brake !== 1)) return false;
-    broadcast({ t: 'state', id: p.id, ...f, brake: m.brake }, p);
+    const f = riderFields(m), k = crashFields(m);
+    if (!f || !k || (m.brake !== 0 && m.brake !== 1)) return false;
+    broadcast({ t: 'state', id: p.id, ...f, brake: m.brake, ...k }, p);
     return true;
   },
   ai(c, m, p) {

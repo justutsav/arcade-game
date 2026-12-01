@@ -68,6 +68,19 @@ def build(work, report=None):
         small = [load(work, "player", size, n) for n in FRAMES]
         if all(a is not None for a in small):
             rows.append((f"player small size {size}", cells(small, [n[5:] for n in FRAMES])))
+    crash = rr.load_valued(rr.P["config"])["crash"]
+    for kind in ("rider", "bike"):
+        arrs = [(n, load(work, "player", "full", n)) for n in crash[kind]]
+        arrs = [(n, a) for n, a in arrs if a is not None]
+        if arrs:
+            h, w = rr.trimmed_hw([a for _, a in arrs])
+            rows.append((f"player crash: {kind} alone, poses 1-{len(arrs)} (full size, anchored bottom-centre)",
+                         [(n[6:], rr.on_road(rr.trim_pad(a, h, w))) for n, a in arrs]))
+    lying = [(s_, load(work, s_, "full", "crash_rider_8")) for s_ in skins]
+    lying = [(s_, a) for s_, a in lying if a is not None]
+    if lying:
+        h, w = rr.trimmed_hw([a for _, a in lying])
+        rows.append(("line-up: every rider lying still (crash_rider_8)", [(s_, rr.on_road(rr.trim_pad(a, h, w))) for s_, a in lying]))
     sheet = rr.rows_sheet("Tarmac Comet riders: character sheet (4x nearest)", rows, 4)
     sheet.save(OUT_PNG)
 
@@ -88,6 +101,21 @@ def build(work, report=None):
                       f"{pole['height_px']:.2f} px tall (want {pole['want_height_px']:.2f}), a 1 m line on the road "
                       f"pointing forward {road['height_px']:.2f} px (want {road['want_height_px']:.2f}), both with "
                       f"their foot at row {pole['foot_px']:.2f}."]
+    cr = report.get("crash")
+    if cr:
+        lines += ["", "## Crash frames", "",
+                  "Rider alone `crash_rider_1..8` and bike alone `crash_bike_1..6` per skin (full, @2, @4), "
+                  "posed in `sprite_config.json` `crash` (free rider poses: whole-body turn, spine, head, hand and foot "
+                  "targets; limb lengths from dims.json). Measured by `tools/render_riders.py`:", "",
+                  f"- lying rider box (crash_rider_8, full size, w x h px; target 65 x 31 +-6): {cr['lying_px']}",
+                  "- silhouette change between consecutive poses (share of differing pixels, anchored bottom-centre), "
+                  "player full / @2:"]
+        for kind in ("rider", "bike"):
+            for sz in ("full", "@2"):
+                vals = [f"{k.split('/')[1].split(' ')[0]} {v:.2f}" for k, v in cr["step_diff"].items()
+                        if k.startswith(f"player/{kind}") and k.endswith(" " + sz)]
+                if vals:
+                    lines.append(f"  - {kind} {sz}: " + ", ".join(vals))
     with open(OUT_MD, "w") as f:
         f.write("\n".join(lines) + "\n")
     return OUT_PNG

@@ -105,6 +105,15 @@ for s_ in poses[1:]:
     hx, hu = roll_ortho(*s_["helmet"], h=1.247, y_a=1.00)
     print(f"{s_['step']}     {tx:5.1f} {tu:5.1f} {(tx + tu) / 2:5.1f}                     {hx:5.1f} {hu:5.1f} {(hx + hu) / 2:5.1f}")
 
+# ---- crash: speed after impact (reference/08-crash.md: 0 after 75-78 ticks; 6-7 km/h lost per tick at first; the
+# camera travels 24-26.5 m from 211-231 km/h). Fit: v(t) = v0 * (1 - t/T)^n.
+T_STOP, N_STOP = 78, 2.33
+for v0_kmh in (231, 211):
+    v0 = v0_kmh / 3.6
+    dist = sum(v0 * (1 - t / T_STOP) ** N_STOP / 60 for t in range(T_STOP))
+    first = v0_kmh * (1 - (1 - 1 / T_STOP) ** N_STOP)
+    print(f"crash stop law from {v0_kmh} km/h: travel {dist:.1f} m (measured 26.5 / 24.0), first tick loses {first:.1f} km/h (measured 6.7 / 5.9)")
+
 if "--check" in sys.argv:
     road = json.loads((ROOT / "assets/roads/road.json").read_text())
     cam, rd = road["camera"], road["road"]
